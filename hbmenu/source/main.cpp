@@ -75,12 +75,12 @@ static int themeFromSettings(const Json* name, const Json* index) {
   if (name && name->isStr()) want = name->s;
   else if (index && index->isNum() && index->n >= 0 && index->n < (int)(sizeof OLD / sizeof OLD[0])) want = OLD[(int)index->n];
   if (want == "Retro" || want == "Retro Station") want = want == "Retro" ? "Retro Purple" : "Retro Blue";
-  if (want.empty()) return 0;
+  if (want.empty()) return 8;
   for (int i = 0; i < THEME_COUNT; i++) if (want == THEMES[i].name) return i;
   if (want.rfind("Retro", 0) == 0) for (int i = 0; i < THEME_COUNT; i++) if (string(THEMES[i].name).rfind("Retro", 0) == 0) return i;
   return 0;
 }
-static int themeIndex = 0;
+static int themeIndex = 8;  // The app's retro theme is the default.
 static uint32_t C_FACE[4] = {0, 0, 0, 0};  // A, B, X, Y icon colours of the theme (0: the usual)
 static uint32_t C_KEY = 0, C_KEYINK = 0; static bool C_FACEINK = false;  // the theme's button icon fill and letters (0: the usual)
 static float lumOf(uint32_t c) { return (0.299f * ((c >> 16) & 255) + 0.587f * ((c >> 8) & 255) + 0.114f * (c & 255)) / 255; }
@@ -146,7 +146,10 @@ static const int FRAME_DELAY_MS[3] = {0, 4, 8};
 static const vector<string> AUDIO_BUFFERS = {"Small", "Normal", "Large"};
 static const int AUDIO_TARGET_FRAMES[3] = {1920, 2880, 4320};  // queued audio: 40 / 60 / 90 ms at 48 kHz
 static const vector<string> DISPLAY_MODES = {"60 Hz", "120 Hz / VRR"};
-static const vector<string> FF_MODES = {"Off", "Hold ZR", "Toggle ZR"};
+static const vector<string> REWIND_MODES = {"Off", "Hold", "Toggle"};
+static const vector<string> REWIND_SPEEDS = {"1x", "1.5x", "2x", "3x", "4x"};
+static const double REWIND_FACTOR[] = {1, 1.5, 2, 3, 4};
+static const vector<string> FF_MODES = {"Off", "Hold", "Toggle"};
 static const vector<string> FF_SPEEDS = {"1.5x", "2x", "3x", "4x"};
 static const double FF_FACTOR[4] = {1.5, 2, 3, 4};
 static const vector<string> STATS_LEVELS = {"Off", "FPS", "Full", "Full + graph"};
@@ -167,14 +170,14 @@ static const int RECENT_MAX = 5, SLOT_COUNT = 4;
 // Defaults (the author's chosen setup, 2026-11-14).
 static int aspectMode = 2, scaleMode = 0, cropMode = 2, crtStyle = 0, paletteMode = 0, statsLevel = 0;
 static int runAhead = 1, frameDelay = 2, audioBuffer = 0, displayMode = 1, ffMode = 1, ffSpeed = 1;
-static bool rewindOn = true;
+static int rewindMode = 1, rewindSpeed = 0;
 // Emulation core: QuickNES (fast, few mappers) or Nestopia UE (accurate, nearly all mappers).
 static const vector<string> CORES = {"QuickNES", "Nestopia"};
 static int coreSel = 1;
 // Advanced options: hidden by default, leaving what a console's own emulator offers.
 static bool showAdvanced = false;  // default: hidden (also after Reset all settings)
 static const vector<string> ADVANCED_SETTINGS = {"Core", "Scale", "Overscan", "Signal", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size",
-    "Brightness boost", "Stats", "Debug logging", "Run-ahead", "Frame delay (60 Hz)", "Audio buffer", "Display", "Fast-forward speed", "Dim game in menu", "Audio filter", "Turbo speed"};
+    "Brightness boost", "Stats", "Debug logging", "Run-ahead", "Frame delay (60 Hz)", "Audio buffer", "Display", "Dim game in menu", "Audio filter", "Turbo speed"};
 static const vector<string> ADVANCED_MENU = {"Run-ahead", "Stats", "Scale", "Overscan", "Signal", "Curvature", "Corner radius", "Corner softness", "Vignette",
     "Vignette size", "Brightness boost", "Settings for", "Save screenshot", "Cheats..."};
 static int cornerRadius = 1, cornerSoftness = 1, vignette = 1, vignetteSize = 0, curvature = 0, shader = 6, signalMode = 0, boost = 0;
@@ -186,24 +189,29 @@ static int* curMap() { return remapPlayer ? faceMap2 : faceMap; }
 // Button mapping, per player: for each NES button (PAD_BUTTONS order) the Switch input that presses
 // it (bit: 0-15 buttons, 16-23 stick directions, 24-27 the Joy-Cons' SL / SR), or -1 for none. The
 // remap screen (Settings -> Sound & controls, or a game's own from the in-game Controls tab) sets it.
-enum { NPAD = 12 };
+enum { GAME_PAD_BUTTONS = 12, REWIND_BUTTON = 12, FAST_FORWARD_BUTTON = 13, NPAD = 14 };
 struct PadButton { const char* name; int target; int def; bool turbo; };
 static const PadButton PAD_BUTTONS[NPAD] = {
     {"A", N_A, 1, false}, {"A (second button)", N_A, 2, false}, {"B", N_B, 3, false}, {"B (second button)", N_B, 0, false},
     {"Start", N_START, 10, false}, {"Select", N_SELECT, 11, false},
     {"D-pad up", N_UP, 13, false}, {"D-pad down", N_DOWN, 15, false}, {"D-pad left", N_LEFT, 12, false}, {"D-pad right", N_RIGHT, 14, false},
-    {"Turbo A", N_A, -1, true}, {"Turbo B", N_B, -1, true}};
+    {"Turbo A", N_A, -1, true}, {"Turbo B", N_B, -1, true}, {"Rewind", 0, 8, false}, {"Fast-forward", 0, 9, false}};
 // Standard layout: Switch B and X press NES A, Y and A press NES B, + Start, - Select.
 // A single Joy-Con held sideways, on the standard layout: the same by position (bottom and top A,
 // right and left B), its + or - Start, SL Select and SR Start, the stick as the D-pad.
-static const int JOY_LEFT_MAP[NPAD] = {12, 14, 15, 13, 11, 24, 18, 16, 17, 19, -1, -1};
-static const int JOY_RIGHT_MAP[NPAD] = {0, 3, 2, 1, 10, 26, 20, 22, 23, 21, -1, -1};
+static const int JOY_LEFT_MAP[NPAD] = {12, 14, 15, 13, 11, 24, 18, 16, 17, 19, -1, -1, -1, -1};
+static const int JOY_RIGHT_MAP[NPAD] = {0, 3, 2, 1, 10, 26, 20, 22, 23, 21, -1, -1, -1, -1};
 static const int JOY_LEFT_START2 = 25, JOY_RIGHT_START2 = 27;  // SR: Start as well
 static int padMap[2][NPAD];
 struct GamePadMap { int m[2][NPAD]; };
 static std::map<string, GamePadMap> gamePadMaps;  // games with their own layout
-static void resetPadMap(int player) { for (int i = 0; i < NPAD; i++) padMap[player][i] = PAD_BUTTONS[i].def; }
-static bool padMapIsDefault(int player) { for (int i = 0; i < NPAD; i++) if (padMap[player][i] != PAD_BUTTONS[i].def) return false; return true; }
+static int defaultPadButton(int player, int i) { return player && i >= GAME_PAD_BUTTONS ? -1 : PAD_BUTTONS[i].def; }
+static void resetPadMap(int player) { for (int i = 0; i < NPAD; i++) padMap[player][i] = defaultPadButton(player, i); }
+static void avoidLegacyActionConflicts(int* map) {
+  for (int i = 0; i < GAME_PAD_BUTTONS; i++) for (int action = GAME_PAD_BUTTONS; action < NPAD; action++)
+    if (map[action] >= 0 && map[action] == map[i]) map[action] = -1;
+}
+static bool padMapIsDefault(int player) { for (int i = 0; i < NPAD; i++) if (padMap[player][i] != defaultPadButton(player, i)) return false; return true; }
 static const u64 MAPPABLE = 0xFFFFFFull | (0xFull << 24);
 static const char* switchButtonName(int bit) {
   static const char* N[28] = {"A", "B", "X", "Y", "Left stick press", "Right stick press", "L", "R", "ZL", "ZR", "+", "-",
@@ -437,7 +445,7 @@ static Json settingsJson(const GameVals& g) {
     j.set("gamePadMaps", g);
   } j.set("core", Json::number(coreSel));
   j.set("runAhead", Json::number(runAhead)); j.set("frameDelay", Json::number(frameDelay)); j.set("audioBuffer", Json::number(audioBuffer));
-  j.set("display", Json::number(displayMode)); j.set("rewind", Json::boolean(rewindOn)); j.set("ffMode", Json::number(ffMode)); j.set("ffSpeed", Json::number(ffSpeed));
+  j.set("display", Json::number(displayMode)); j.set("rewindMode", Json::number(rewindMode)); j.set("rewindSpeed", Json::number(rewindSpeed)); j.set("ffMode", Json::number(ffMode)); j.set("ffSpeed", Json::number(ffSpeed));
   j.set("autoLoad", Json::boolean(autoLoadState)); j.set("pauseMenu", Json::boolean(pauseInMenu)); j.set("dimMenu", Json::boolean(dimInMenu));
   return j;
 }
@@ -475,8 +483,9 @@ static void applySettingsJson(const Json& v) {
   for (int pl = 0; pl < 2; pl++) {
     resetPadMap(pl);
     if (const Json* m = v.get("padMap" + std::to_string(pl + 1))) {
-      if (m->isArr() && m->a.size() == NPAD)
-        for (int i = 0; i < NPAD; i++) if (m->a[i].isNum()) { const int b = (int)m->a[i].n; padMap[pl][i] = (b >= 0 && b < 28 && (MAPPABLE >> b & 1)) ? b : -1; }
+      if (m->isArr() && (m->a.size() == NPAD || m->a.size() == GAME_PAD_BUTTONS))
+        for (int i = 0; i < (int)m->a.size(); i++) if (m->a[i].isNum()) { const int b = (int)m->a[i].n; padMap[pl][i] = (b >= 0 && b < 28 && (MAPPABLE >> b & 1)) ? b : -1; }
+      if (m->isArr() && m->a.size() == GAME_PAD_BUTTONS) avoidLegacyActionConflicts(padMap[pl]);
     } else if (const Json* f = v.get(pl ? "facesP2" : "faces2"); f && f->isArr() && [&] { for (size_t k = 0; k < f->a.size() && k < FACE_KEYS.size(); k++) if (!f->a[k].isNum() || (int)f->a[k].n != FACE_DEFAULT[k]) return true; return false; }() && f->a.size() == 4) {
       for (int i = 0; i < NPAD; i++) for (int k = 0; k < 4; k++) if (PAD_BUTTONS[i].def == FACE_SWITCH_BIT[k]) padMap[pl][i] = -1;
       for (int k = 0; k < 4; k++) {
@@ -494,8 +503,10 @@ static void applySettingsJson(const Json& v) {
     for (auto& kv : g->o) if (kv.second.isArr() && kv.second.a.size() == 2) {
       GamePadMap gm; bool ok = true;
       for (int pl = 0; pl < 2 && ok; pl++) {
-        const Json& m = kv.second.a[pl]; if (!m.isArr() || m.a.size() != NPAD) { ok = false; break; }
-        for (int i = 0; i < NPAD; i++) { const int b = m.a[i].isNum() ? (int)m.a[i].n : -1; gm.m[pl][i] = (b >= 0 && b < 28 && (MAPPABLE >> b & 1)) ? b : -1; }
+        const Json& m = kv.second.a[pl]; if (!m.isArr() || (m.a.size() != NPAD && m.a.size() != GAME_PAD_BUTTONS)) { ok = false; break; }
+        for (int i = 0; i < NPAD; i++) gm.m[pl][i] = defaultPadButton(pl, i);
+        for (int i = 0; i < (int)m.a.size(); i++) { const int b = m.a[i].isNum() ? (int)m.a[i].n : -1; gm.m[pl][i] = (b >= 0 && b < 28 && (MAPPABLE >> b & 1)) ? b : -1; }
+        if (m.a.size() == GAME_PAD_BUTTONS) avoidLegacyActionConflicts(gm.m[pl]);
       }
       if (ok) gamePadMaps[kv.first] = gm;
     }
@@ -513,7 +524,9 @@ static void applySettingsJson(const Json& v) {
   runAhead = pick(v.get("runAhead"), RUN_AHEADS.size(), runAhead); frameDelay = pick(v.get("frameDelay"), FRAME_DELAYS.size(), frameDelay);
   audioBuffer = pick(v.get("audioBuffer"), AUDIO_BUFFERS.size(), audioBuffer); displayMode = pick(v.get("display"), DISPLAY_MODES.size(), displayMode);
   ffMode = pick(v.get("ffMode"), FF_MODES.size(), ffMode); ffSpeed = pick(v.get("ffSpeed"), FF_SPEEDS.size(), ffSpeed);
-  if (const Json* b = v.get("rewind")) if (b->isBool()) rewindOn = b->b;
+  if (v.get("rewindMode")) rewindMode = pick(v.get("rewindMode"), REWIND_MODES.size(), rewindMode);
+  else if (const Json* b = v.get("rewind")) if (b->isBool()) rewindMode = b->b ? 1 : 0;
+  rewindSpeed = pick(v.get("rewindSpeed"), REWIND_SPEEDS.size(), rewindSpeed);
   // ("crt": the CRT strip styles were replaced by shaders in 2.5.0; old values are ignored.)
 }
 static Json defaultSettings;  // the built-in defaults, captured before the settings file is read
@@ -527,6 +540,7 @@ static bool internetConnected() {
   return ok;
 }
 static void loadSettings() {
+  applyTheme(themeIndex);  // Apply the default even when no settings file exists.
   for (int pl = 0; pl < 2; pl++) resetPadMap(pl);  // the standard layout, before the defaults are captured
   defaultSettings = settingsJson(gameValues());
   string t; Json v;
@@ -879,7 +893,8 @@ static bool comboLatch = false, frameDrawn = false;
 enum { REWIND_CAP = 1200, REWIND_EVERY = 1 };
 static bool snapsReady = false;
 static int rewindHead = 0, rewindCount = 0, rewindTick = 0;
-static bool ffLatched = false, ffPrevHeld = false, rewinding = false, fastForward = false;
+static bool ffLatched = false, ffPrevHeld = false, rwLatched = false, rwPrevHeld = false, rewinding = false, fastForward = false;
+static double rwAcc = 0;
 static double emuAcc = 0, ffAcc = 0, audioInteg = 0, loopGapMs = 16.69, loopStartPrev = 0, vrrNext = 0;
 // The screen's refresh period when the loop is not paced by the game (menus):
 // 120 Hz / VRR timing is used only when the screen really runs faster than 60 Hz.
@@ -1156,7 +1171,7 @@ static void startGame(const Rom& rom) {
   hintUntil = nowMs() + 6000;
   if (autoLoadState) loadState(true, newestSlot());
   resetClock(); mode = "running"; comboLatch = true;
-  resetRewind(); emuAcc = 0; ffLatched = false; fastForward = false;
+  resetRewind(); emuAcc = 0; ffLatched = false; ffPrevHeld = false; rwLatched = false; rwPrevHeld = false; rwAcc = 0; rewinding = false; fastForward = false;
   setAudioRatio(1); audioInteg = 0; pendEma = AUDIO_TARGET_FRAMES[audioBuffer];
   audio::prefill(AUDIO_TARGET_FRAMES[audioBuffer]); ratioTicks = 0; emuCount = 0; workMs = 0; statsAt = nowMs(); startedAt = statsAt;
   frameDrawn = false; statsText.clear(); sessionLog = 0;
@@ -1361,8 +1376,10 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
           [] { pictureChanged(); refreshPicture(); }),
       act("Save screenshot", [] { closeMenu(); captureRequested = true; }),
       act("Cheats...", [] { openCheatsMenu(); }),
-      opt("Rewind (hold ZL)", [] { return OFF_ON; }, [] { return rewindOn ? 1 : 0; }, [](int v) { rewindOn = v != 0; }, saveSettings),
+      opt("Rewind", [] { return REWIND_MODES; }, [] { return rewindMode; }, [](int v) { rewindMode = v; }, saveSettings),
       opt("Fast-forward", [] { return FF_MODES; }, [] { return ffMode; }, [](int v) { ffMode = v; }, saveSettings),
+      opt("Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }, saveSettings),
+      opt("Fast-forward speed", [] { return FF_SPEEDS; }, [] { return ffSpeed; }, [](int v) { ffSpeed = v; }, saveSettings),
       opt("Turbo speed", [] { return TURBO_RATES; }, [] { return turboRate; }, [](int v) { turboRate = v; }, saveSettings),
       act("Pair controllers", [] { pairControllers(); }),
       act("Player 1 buttons", [] { openRemap(0, true); }),
@@ -1382,10 +1399,10 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
           }),
   };
   vector<MenuItem> kept;
-  static const vector<string> EMU = {"Run-ahead", "Rewind (hold ZL)", "Fast-forward", "Turbo speed", "Stats"};
+  static const vector<string> EMU = {"Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Stats"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness",
                                      "Vignette", "Vignette size", "Settings for", "Palette"};
-  static const vector<string> CTL = {"Pair controllers", "Player 1 buttons", "Player 2 buttons", "Use Settings buttons", "Reset buttons to standard"};
+  static const vector<string> CTL = {"Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Use Settings buttons", "Reset buttons to standard"};
   auto catOf = [](const string& l) { return contains(EMU, l) ? 1 : contains(PIC, l) ? 2 : contains(CTL, l) ? 3 : 0; };
   const bool ownLayout = running && gamePadMaps.count(running->name);
   for (auto& m : items) if ((m.label != "Use Settings buttons" || ownLayout) && (adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
@@ -1538,7 +1555,8 @@ static vector<SettingItem> settingsItems() {
       {"Frame delay (60 Hz)", [] { return FRAME_DELAYS; }, [] { return frameDelay; }, [](int v) { frameDelay = v; }},
       {"Audio buffer", [] { return AUDIO_BUFFERS; }, [] { return audioBuffer; }, [](int v) { audioBuffer = v; }},
       {"Display", [] { return DISPLAY_MODES; }, [] { return displayMode; }, [](int v) { displayMode = v; gfx::setHighRefresh(v == 1); }},
-      {"Rewind (hold ZL)", [] { return OFF_ON; }, [] { return rewindOn ? 1 : 0; }, [](int v) { rewindOn = v != 0; }},
+      {"Rewind", [] { return REWIND_MODES; }, [] { return rewindMode; }, [](int v) { rewindMode = v; }},
+      {"Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }},
       {"Fast-forward", [] { return FF_MODES; }, [] { return ffMode; }, [](int v) { ffMode = v; }},
       {"Fast-forward speed", [] { return FF_SPEEDS; }, [] { return ffSpeed; }, [](int v) { ffSpeed = v; }},
       {"Auto-load save state", [] { return OFF_ON; }, [] { return autoLoadState ? 1 : 0; }, [](int v) { autoLoadState = v != 0; }},
@@ -1556,9 +1574,9 @@ static void rebuildSettings();
 static const vector<string> SETTINGS_CATS = {"Emulation", "Picture", "Sound & controls", "App"};
 static int settingsCat = 0;  // settingsIndex -1: the cursor is on the category tabs
 static int settingsCatOf(const string& label) {
-  static const vector<string> EMU = {"Core", "Run-ahead", "Rewind (hold ZL)", "Fast-forward", "Fast-forward speed", "Turbo speed", "Auto-load save state"};
+  static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Auto-load save state"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Display", "Frame delay (60 Hz)", "Palette"};
-  static const vector<string> SND = {"Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
+  static const vector<string> SND = {"Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
   return contains(EMU, label) ? 0 : contains(PIC, label) ? 1 : contains(SND, label) ? 2 : 3;  // the rest: App
 }
 static vector<SettingItem> settingsFor(int cat, bool adv) {
@@ -1567,7 +1585,8 @@ static vector<SettingItem> settingsFor(int cat, bool adv) {
   if (cat == 3) items.push_back({"Advanced options", [] { return vector<string>{"Hidden", "Shown"}; }, [] { return showAdvanced ? 1 : 0; },
                                  [](int v) { showAdvanced = v != 0; rebuildSettings(); }});
   for (auto& it : settingsItems())
-    if ((adv || !contains(ADVANCED_SETTINGS, it.label)) && settingsCatOf(it.label) == cat && it.label != "Theme") items.push_back(it);
+    if ((adv || !contains(ADVANCED_SETTINGS, it.label)) && settingsCatOf(it.label) == cat && it.label != "Theme" && it.label != "Debug logging") items.push_back(it);
+  if (adv && cat == 3) for (auto& it : settingsItems()) if (it.label == "Debug logging") items.push_back(it);
   if (adv && cat == 3)
     items.push_back({"Reset all settings", [] { return vector<string>{"Press {A}", "Press {A} again to confirm"}; }, [] { return resetArmed ? 1 : 0; },
                      [](int v) { if (resetArmed) { resetArmed = false; resetAllSettings(); gfx::setHighRefresh(displayMode == 1); rebuildSettings(); settingsIndex = 0; settingsTop = 0; showToast("All settings reset to defaults"); } else resetArmed = true; }});
@@ -1814,6 +1833,13 @@ static bool emulateShown(int p, int p2, int ahead, bool keepAudio) {
   return ok;
 }
 
+static bool mappedActionHeld(int player, u64 bits, int action) {
+  const int* map = padMap[player];
+  if (running) { auto it = gamePadMaps.find(running->name); if (it != gamePadMaps.end()) map = it->second.m[player]; }
+  const int bit = map[action];
+  return bit >= 0 && (bits & (1ull << bit));
+}
+
 static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
   double t0 = nowMs();
   if (!behindMenu) {
@@ -1821,8 +1847,9 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
     if (combo && !comboLatch) { comboLatch = true; lastBits = bits; openMenu(); return; }
     if (!combo) comboLatch = false;
   }
-  // Fast-forward (ZR hold or toggle) and rewind (hold ZL).
-  bool zr = !behindMenu && (bits & HidNpadButton_ZR), zl = !behindMenu && (bits & HidNpadButton_ZL);
+  // Rewind and fast-forward use the active player mappings.
+  bool zr = !behindMenu && (mappedActionHeld(0, bits, FAST_FORWARD_BUTTON) || mappedActionHeld(1, bits2, FAST_FORWARD_BUTTON));
+  bool zl = !behindMenu && (mappedActionHeld(0, bits, REWIND_BUTTON) || mappedActionHeld(1, bits2, REWIND_BUTTON));
   if (ffMode == 2 && zr && !ffPrevHeld) ffLatched = !ffLatched;
   ffPrevHeld = zr;
   if (ffMode != 2) ffLatched = false;
@@ -1830,13 +1857,22 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
   fastForward = ffMode == 1 ? zr : ffMode == 2 ? ffLatched : false;
   if (wasFast != fastForward && !fastForward) emuAcc = 0;
   bool wasRewinding = rewinding;
-  rewinding = rewindOn && zl && snapsReady;
+  if (rewindMode == 2 && zl && !rwPrevHeld) rwLatched = !rwLatched;
+  rwPrevHeld = zl;
+  if (rewindMode != 2) rwLatched = false;
+  if (zl && rewindMode != 0) ffLatched = false;
+  if (zr && ffMode != 0) rwLatched = false;
+  rewinding = !behindMenu && snapsReady && (rewindMode == 1 ? zl : rewindMode == 2 ? rwLatched : false);
+  if (rewinding) fastForward = false;
+  if (!rewinding) rwAcc = 0;
   if (wasRewinding && !rewinding) C->audio_reset();  // resume sound cleanly from the rewound point
 
   if (rewinding) {
-    // Step back one snapshot per refresh (REWIND_EVERY frames), showing it.
-    if (rewindCount > 0) {
-      rewindHead = (rewindHead - 1 + REWIND_CAP) % REWIND_CAP; rewindCount--;
+    // Step back through snapshots at the selected speed, showing the last one.
+    rwAcc += REWIND_FACTOR[rewindSpeed] * ((!highRefresh() && (tickMs < 15.5 || tickMs > 18)) ? std::min(loopGapMs, 50.0) * NES_RATE / 1000 : 1);
+    int steps = std::min((int)rwAcc, rewindCount); rwAcc -= (int)rwAcc;
+    if (steps > 0) {
+      rewindHead = (rewindHead - steps + REWIND_CAP) % REWIND_CAP; rewindCount -= steps;
       C->snap_load(1 + rewindHead);
       C->set_audio_discard(1);
       C->frame(0, 0, 1);
@@ -1884,7 +1920,7 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
     if (!ok) { quitGame(); showMessage("Something went wrong:\nEmulation stopped.", [] { mode = "browser"; }); return; }
     emuCount++;
     // Rewind history: a snapshot every REWIND_EVERY frames.
-    if (rewindOn && snapsReady && ++rewindTick >= REWIND_EVERY) {
+    if (rewindMode != 0 && snapsReady && ++rewindTick >= REWIND_EVERY) {
       rewindTick = 0;
       C->snap_save(1 + rewindHead);
       rewindHead = (rewindHead + 1) % REWIND_CAP;
