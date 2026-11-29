@@ -10,7 +10,7 @@ every mapper; the default) and **QuickNES** (fast and light).
 
 No game ROMs are included or provided.
 
-<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0bc7fbd4-23c2-4ef6-be60-c64c07c2d381" />
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/7258479c-4ad4-4fbb-90cd-ccaeb274c6a8" />
 
 ## Installing
 
