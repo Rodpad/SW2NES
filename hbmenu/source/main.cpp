@@ -64,7 +64,7 @@ static const Theme THEMES[] = {
     {"Green", 0x08130d, 0x0f1f15, 0x21402c, 0xeaf8ef, 0x9fcab0, 0x3ccf6e, 0x173a24},
     {"Orange", 0x140e08, 0x21170d, 0x47331d, 0xfcf3ea, 0xd3b79c, 0xff8c2a, 0x3d2a16},
     // Retro Red: the 16-bit retro themes' greys, with the 8-bit pad's red A and B buttons as the accent
-    {"Retro Red", 0x1f1e23, 0x34333a, 0x000000, 0xffffff, 0xdcdbe2, 0xff8a7e, 0x4d2b2d, 0xc8242b, 0xc8242b, 0xc8242b, 0xc8242b, 3.0f, false, 0, 0, false, true, "kenpixel_mini.ttf"}};
+    {"Retro Red", 0x1f1e23, 0x34333a, 0x000000, 0xffffff, 0xdcdbe2, 0xe0463e, 0x4a3a3c, 0xc8242b, 0xc8242b, 0xc8242b, 0xc8242b, 3.0f, false, 0, 0, false, true, "kenpixel_mini.ttf"}};
 static const int THEME_COUNT = (int)(sizeof THEMES / sizeof THEMES[0]);
 // The saved theme: by name ("themeName"); settings from before that hold a position in the list all the apps
 // shared then (Dark .. Orange, Retro Purple ("Retro" before), Retro Colour, Retro Red, Retro Station / Retro Blue). A
