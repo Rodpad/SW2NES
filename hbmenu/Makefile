@@ -11,21 +11,21 @@ include $(DEVKITPRO)/libounce/switch2_rules
 
 APP_TITLE	:=	SW2NES
 APP_AUTHOR	:=	Rodpad
-APP_VERSION	:=	2.16.0-exp.1
+APP_VERSION	:=	2.16.0-exp.2
 
 TARGET		:=	sw2nes
 BUILD		:=	build
 QN		:=	../third_party/QuickNES_Core/nes_emu
 NST		:=	../third_party/nestopia/source
-SOURCES		:=	source ../native $(QN) $(NST)/core $(NST)/core/board $(NST)/core/input $(NST)/core/api $(NST)/core/vssystem
+SOURCES		:=	source ../sw2ui/source ../native $(QN) $(NST)/core $(NST)/core/board $(NST)/core/input $(NST)/core/api $(NST)/core/vssystem
 DATA		:=	data
-INCLUDES	:=	source $(QN) $(NST)
+INCLUDES	:=	source ../sw2ui/source $(QN) $(NST)
 ROMFS		:=	romfs
 ICON		:=	sw2nes.jpg
 
 ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
 CFLAGS	:=	-g -Wall -O2 -ffunction-sections $(ARCH) $(DEFINES) -Wno-unused-function
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DSW2NES_NATIVE -DNDEBUG -DNST_NO_ZLIB -D__LIBRETRO__ -DAPP_VERSION=\"$(APP_VERSION)\" -I$(PORTLIBS)/include/freetype2
+CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -DSW2NES_NATIVE -DSW2_NES_PICTURE -DNDEBUG -DNST_NO_ZLIB -D__LIBRETRO__ -DAPP_VERSION=\"$(APP_VERSION)\" -I$(PORTLIBS)/include/freetype2
 # Exceptions on: Nestopia uses them internally.
 CXXFLAGS	:= $(CFLAGS) -std=gnu++17
 ASFLAGS	:=	-g $(ARCH)

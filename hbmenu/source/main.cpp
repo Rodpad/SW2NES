@@ -23,7 +23,7 @@
 // The active emulation core (chosen per game start; see Settings "Core").
 static const CoreApi* C = &QUICKNES_CORE;
 #include "crt.h"
-#include "gfx.h"
+#include "uigfx.h"
 #include "json.h"
 #include "boxart.h"
 extern "C" unsigned char* stbi_load(const char* filename, int* x, int* y, int* comp, int req_comp);
@@ -53,7 +53,7 @@ enum { N_A = 1, N_B = 2, N_SELECT = 4, N_START = 8, N_UP = 16, N_DOWN = 32, N_LE
 
 // Colours: set by the theme (Settings -> App -> Theme).
 static uint32_t C_BG = 0x0b0d12, C_PANEL = 0x151924, C_LINE = 0x2a3142, C_TEXT = 0xeef1f7, C_DIM = 0x9aa3b5, C_ACCENT = 0xe4463b, C_SEL = 0x2b3550;
-struct Theme { const char* name; uint32_t bg, panel, line, text, dim, accent, sel; uint32_t faceA = 0, faceB = 0, faceX = 0, faceY = 0; float border = 1.6f; bool italic = false; uint32_t key = 0, keyInk = 0; bool faceInk = false; bool square = false; };  // square: square corners  // key / keyInk: every button icon's fill and letters (0: the usual); faceInk: the face colours are the letters' (on key)  // border: how thick its borders are (1.6: all themes); italic: slanted text  // face: button-icon colours (0: the usual)
+struct Theme { const char* name; uint32_t bg, panel, line, text, dim, accent, sel; uint32_t faceA = 0, faceB = 0, faceX = 0, faceY = 0; float border = 1.6f; bool italic = false; uint32_t key = 0, keyInk = 0; bool faceInk = false; bool square = false; const char* font = nullptr; const char* fontBold = nullptr; int fontWeight = 0, fontBoldWeight = 0; bool iconItalic = false; };  // iconItalic: button icon letters slanted too  // font: its own (romfs:/fonts), with its bold (or the same file) and a variable font's weights  // square: square corners  // key / keyInk: every button icon's fill and letters (0: the usual); faceInk: the face colours are the letters' (on key)  // border: how thick its borders are (1.6: all themes); italic: slanted text  // face: button-icon colours (0: the usual)
 static const Theme THEMES[] = {
     {"Dark", 0x0b0d12, 0x151924, 0x2a3142, 0xeef1f7, 0x9aa3b5, 0xe4463b, 0x2b3550},
     {"Light", 0xe6e9ef, 0xf7f8fa, 0xc5ccd8, 0x1b1f27, 0x566072, 0xd2382c, 0xd9e0ec},
@@ -64,7 +64,7 @@ static const Theme THEMES[] = {
     {"Green", 0x08130d, 0x0f1f15, 0x21402c, 0xeaf8ef, 0x9fcab0, 0x3ccf6e, 0x173a24},
     {"Orange", 0x140e08, 0x21170d, 0x47331d, 0xfcf3ea, 0xd3b79c, 0xff8c2a, 0x3d2a16},
     // Retro Red: the 16-bit retro themes' greys, with the 8-bit pad's red A and B buttons as the accent
-    {"Retro Red", 0x1f1e23, 0x34333a, 0x000000, 0xffffff, 0xdcdbe2, 0xff8a7e, 0x4d2b2d, 0xc8242b, 0xc8242b, 0xc8242b, 0xc8242b, 3.0f, false, 0, 0, false, true}};
+    {"Retro Red", 0x1f1e23, 0x34333a, 0x000000, 0xffffff, 0xdcdbe2, 0xff8a7e, 0x4d2b2d, 0xc8242b, 0xc8242b, 0xc8242b, 0xc8242b, 3.0f, false, 0, 0, false, true, "kenpixel_mini.ttf"}};
 static const int THEME_COUNT = (int)(sizeof THEMES / sizeof THEMES[0]);
 // The saved theme: by name ("themeName"); settings from before that hold a position in the list all the apps
 // shared then (Dark .. Orange, Retro Purple ("Retro" before), Retro Colour, Retro Red, Retro Station / Retro Blue). A
@@ -97,10 +97,19 @@ static gfx::Color keyInkOf(int fi) {
   }
   return gfx::rgb(C_KEYINK ? C_KEYINK : C_PANEL);
 }
+// The interface font: the theme's own (the retro theme), else the usual one.
+static void applyFonts() {
+  const Theme& t = THEMES[themeIndex];
+  if (t.font) {
+    const string dir = "romfs:/fonts/", r = dir + t.font, b = dir + (t.fontBold ? t.fontBold : t.font);
+    if (gfx::setUiFont(r.c_str(), b.c_str(), t.fontWeight, t.fontBoldWeight)) { gfx::setFontScale(1, true); return; }
+  }
+  gfx::setUiFont(nullptr, nullptr, 0, 0); gfx::setFontScale(1, true);
+}
 static void applyTheme(int i) {
   themeIndex = i >= 0 && i < THEME_COUNT ? i : 0;
   const Theme& t = THEMES[themeIndex];
-  gfx::borderScale = t.border; gfx::italic = t.italic; gfx::squareCorners = t.square;
+  gfx::borderScale = t.border; gfx::italic = t.italic; gfx::squareCorners = t.square; gfx::iconItalic = t.iconItalic; applyFonts();
   C_FACE[0] = t.faceA; C_FACE[1] = t.faceB; C_FACE[2] = t.faceX; C_FACE[3] = t.faceY;
   C_KEY = t.key; C_KEYINK = t.keyInk; C_FACEINK = t.faceInk;
   C_BG = t.bg; C_PANEL = t.panel; C_LINE = t.line; C_TEXT = t.text; C_DIM = t.dim; C_ACCENT = t.accent; C_SEL = t.sel;
@@ -542,85 +551,7 @@ static void resetAllSettings() {
   saveSettings();
 }
 
-/* ---------------- ROM list ---------------- */
-static bool naturalLess(const string& a0, const string& b0) {
-  string a = lower(a0), b = lower(b0);
-  size_t i = 0, j = 0;
-  while (i < a.size() && j < b.size()) {
-    if (isdigit((unsigned char)a[i]) && isdigit((unsigned char)b[j])) {
-      size_t i2 = i, j2 = j;
-      while (i2 < a.size() && isdigit((unsigned char)a[i2])) i2++;
-      while (j2 < b.size() && isdigit((unsigned char)b[j2])) j2++;
-      double x = atof(a.substr(i, i2 - i).c_str()), y = atof(b.substr(j, j2 - j).c_str());
-      if (x != y) return x < y;
-      i = i2; j = j2; continue;
-    }
-    if (a[i] != b[j]) return a[i] < b[j];
-    i++; j++;
-  }
-  return a.size() - i < b.size() - j;
-}
-static string displayName(const string& name);  // the title or the file name, as the list shows it
-static u64 romAddedTimeCached(const string& path);
-static void orderRoms() {
-  const int romSort = romSortByView[listView];
-  string cur = selected < (int)roms.size() ? roms[selected].name : "";
-  vector<Rom> list;
-  if (listView == 1) {
-    for (auto& r : allRoms) if (contains(favourites, r.name)) list.push_back(r);
-    std::sort(list.begin(), list.end(), [](const Rom& a, const Rom& b) { return naturalLess(a.name, b.name); });
-  } else if (listView == 2) {
-    for (auto& n : recentGames) for (auto& r : allRoms) if (r.name == n) { list.push_back(r); break; }
-  } else {
-    list = allRoms;
-    auto rank = [](const Rom& r) -> std::pair<int, int> {
-      if (contains(favourites, r.name)) return {0, 0};
-      int k = indexOf(recentGames, r.name);
-      return k >= 0 ? std::make_pair(1, k) : std::make_pair(2, 0);
-    };
-    std::stable_sort(list.begin(), list.end(), [&](const Rom& a, const Rom& b) {
-      auto x = rank(a), y = rank(b);
-      if (x != y) return x < y;
-      return naturalLess(a.name, b.name);
-    });
-  }
-  if (romSort != DefaultOrder) {
-    std::map<string, size_t> playedRank;
-    if (romSort == PlayedAsc || romSort == PlayedDesc) {
-      for (size_t i = 0; i < playHistory.size(); i++) playedRank.emplace(playHistory[i], i);
-    }
-    const auto rank = [&](const Rom& r) {
-      auto it = playedRank.find(r.name);
-      return it == playedRank.end() ? playHistory.size() : it->second;
-    };
-    if (romSort == AddedAsc || romSort == AddedDesc) for (Rom& r : list) r.added = romAddedTimeCached(r.dir + "/" + r.name);  // (read only for this sort)
-    std::stable_sort(list.begin(), list.end(), [&](const Rom& a, const Rom& b) {
-      if (romSort == PlayedAsc || romSort == PlayedDesc) {
-        const size_t x = rank(a), y = rank(b);
-        if ((x == playHistory.size()) != (y == playHistory.size())) return x < y;
-        if (x != y) return romSort == PlayedDesc ? x < y : x > y;
-      } else if (romSort == AddedAsc || romSort == AddedDesc) {
-        if ((a.added == 0) != (b.added == 0)) return a.added != 0;
-        if (a.added != b.added) return romSort == AddedAsc ? a.added < b.added : a.added > b.added;
-      }
-      const string an = displayName(a.name), bn = displayName(b.name);
-      return romSort == NameDesc ? naturalLess(bn, an) : naturalLess(an, bn);
-    });
-  }
-  if (!searchQuery.empty()) {
-    const string q = lower(searchQuery);
-    vector<Rom> kept;
-    for (auto& r : list) if (lower(displayName(r.name)).find(q) != string::npos || lower(stripNes(r.name)).find(q) != string::npos) kept.push_back(r);  // the title or the file name
-    list = kept;
-  }
-  roms = list; selected = 0; top = 0;
-  if (!cur.empty()) for (size_t i = 0; i < roms.size(); i++) if (roms[i].name == cur) selected = (int)i;
-}
-// Time played per game (seconds, by file name) in playtime.json: counted while
-// a game runs (also behind an unpaused menu), saved every 5 minutes, when a
-// game is quit and when SW2NES exits.
-static Json playtime = Json::object();
-static double playAccumSec = 0, playSavedAt = 0;
+#include "romlist.inc"  // (shared: sw2ui/source)
 static string PLAYTIME() { return string(DATA_DIR) + "/playtime.json"; }
 static void loadPlaytime() {
   string t; Json j;
@@ -748,292 +679,14 @@ static boxart::System artSystem() {
   s.crcRange = [](const std::vector<uint8_t>& f, size_t& off, size_t& len) { if (f.size() > 16 && f[0] == 'N' && f[1] == 'E' && f[2] == 'S' && f[3] == 0x1A) { off = 16; len = f.size() - 16; } };
   return s;
 }
-// Downloaded titles, by file name ("" when a game has none), read once from its details file.
-// All of them are kept in art/titles.json too, so a start reads one file instead of one a game (each a search of a
-// folder of hundreds of files). Rebuilt after a download run.
-static std::map<string, string> titleCache;
-static bool titleIndexLoaded = false, titleIndexDirty = false;
-static string titleIndexPath() { return string(DATA_DIR) + "/art/titles.json"; }
-// The details folder's file names, read once (one pass over the folder, not a search of it a game).
-static std::set<string> infoFiles; static bool infoFilesRead = false;
-static bool hasInfoFile(const string& name) {
-  const string p = boxart::infoPath(artSystem(), name);
-  const size_t slash = p.rfind('/');
-  if (!infoFilesRead) {
-    infoFilesRead = true; infoFiles.clear();
-    if (DIR* d = opendir(p.substr(0, slash).c_str())) { while (struct dirent* e = readdir(d)) infoFiles.insert(e->d_name); closedir(d); }
-  }
-  return infoFiles.count(p.substr(slash + 1)) > 0;
-}
-static void loadTitleIndex() {
-  titleIndexLoaded = true;
-  string t; Json j;
-  if (readText(titleIndexPath(), t) && Json::parse(t, j) && j.type == Json::OBJ)
-    for (auto& kv : j.o) if (kv.second.isStr()) titleCache.emplace(kv.first, kv.second.s);
-}
-static void saveTitleIndex() {
-  titleIndexDirty = false;
-  Json j = Json::object();
-  for (auto& kv : titleCache) j.o.emplace_back(kv.first, Json::string(kv.second));
-  writeText(titleIndexPath(), j.dump());
-}
-// After a download run: titles read again from the details files (and the index written anew).
-static void resetTitles() { titleCache.clear(); titleIndexLoaded = true; infoFilesRead = false; remove(titleIndexPath().c_str()); }
-static string displayName(const string& name) {
-  if (gameTitles) {
-    if (!titleIndexLoaded) loadTitleIndex();
-    auto it = titleCache.find(name);
-    if (it == titleCache.end()) {
-      string t, title; Json j;
-      if (hasInfoFile(name) && readText(boxart::infoPath(artSystem(), name), t) && Json::parse(t, j) && j.type == Json::OBJ)
-        if (const Json* v = j.get("title")) if (v->isStr()) title = v->s;
-      it = titleCache.emplace(name, title).first;
-      titleIndexDirty = true;
-    }
-    if (!it->second.empty()) return it->second;
-  }
-  return stripNes(name);
-}
-static bool readRom(const Rom& rom, vector<uint8_t>& data, string& err);
-// The box art run's progress: "3 / 10 · Sparkster"; the database step as a percentage.
-static string boxArtProgress() {
-  auto& b = boxart::status();
-  if (b.phase == 1 || b.phase == 2) {
-    const int pc = b.phase == 2 ? 100 : b.sizeMB > 0 ? std::min(99, b.gotMB * 100 / b.sizeMB) : 0;
-    return "Preparing the game database: " + std::to_string(pc) + "%";
-  }
-  string t = std::to_string(std::min(b.total.load(), b.done.load() + 1)) + " / " + std::to_string(b.total.load());
-  if (b.current[0]) t += string("  \u00b7  ") + b.current;  // the title being looked up
-  return t;
-}
-static int boxArtRow = 0;  // which download row started the run (its row shows the progress): 0 missing, 1 all again, 2 test
-static void startBoxArt(bool again, int limit = 0) {
-  boxArtRow = limit ? 2 : again ? 1 : 0;
-  vector<boxart::Game> games;
-  for (auto& r : allRoms) games.push_back(boxart::Game{r.name, r.dir + "/" + r.name});
-  std::stable_sort(games.begin(), games.end(), [](const boxart::Game& a, const boxart::Game& b) { return naturalLess(stripNes(a.name), stripNes(b.name)); });  // A-Z
-  std::map<string, string> dirOf; for (auto& r : allRoms) dirOf[r.name] = r.dir;
-  auto read = [dirOf](const boxart::Game& g, std::vector<uint8_t>& out) { auto it = dirOf.find(g.name); string err; return it != dirOf.end() && readRom(Rom{g.name, it->second}, out, err); };
-  static bool logSet = false;
-  if (!logSet) { boxart::setLog([](const char* l) { record("%s", l); }); logSet = true; }
-  if (boxart::start(artSystem(), games, again, read, limit)) showToast("Looking for box art...", 2500);
-  else if (!boxart::status().message.empty()) showToast(boxart::status().message, 4000);
-}
-struct ArtTex {
-  gfx::Image* img = nullptr; gfx::Image* back = nullptr; gfx::Image* spineImg = nullptr;  // box front, back, spine
-  gfx::Image* snap = nullptr;  // a gameplay screenshot
-  Color spine{0.2f, 0.2f, 0.25f, 1}; bool tried = false;
-  Color sideColor{0, 0, 0, 1};  // the edges without an image: black, or the side image's average colour
-  float sideRatio = 0;  // the side image's short edge against its long one (the box's depth against its length), 0 without one
-  bool hasInfo = false; string title, line, line2, bio, source;  // details (boxart::infoPath): publisher; year and genre
-};
-static std::map<string, ArtTex> artCache;
-// The grid's covers: the front image only, a few loaded each frame (no stall on a first view), at most
-// COVER_MAX kept (the longest unseen goes).
+// This app, for the shared front end (sw2ui): its name, the games it wants, how far down its covers a favourite's
+// star sits (below a header strip on the cover: the PS2's).
+static const char* APP_NAME = "SW2NES";
+static const char* APP_CREDITS = "Emulation: Nestopia UE (GPL-2.0-or-later) and QuickNES by Shay Green (LGPL-2.1-or-later).\nRetro Red font: Kenney Mini by Kenney (kenney.nl, public domain).\nInterface fonts: Roboto and Source Code Pro.";
+static const char* ROM_HINT = ".nes (or zipped) games";
+static const float STAR_TOP = 0;
 static const float GRID_ASPECT = 0.72f;  // a cover slot's width against its height (NES boxes are portrait)
-struct Cover { gfx::Image* img = nullptr; bool tried = false; double used = 0; };  // tried: decoded (img, or none: no art)
-static std::map<string, Cover> coverCache;
-static const size_t COVER_MAX = 200;  // (the screen, and two pages above and below it, several times over)
-// New art downloaded: a cover is loaded again (all of them, or only those still without one), the old image kept
-// on screen until its new one is in, so nothing flashes.
-static void staleCovers(bool all) { for (auto& kv : coverCache) if (all || !kv.second.img) kv.second.tried = false; }
-// The details panel's textures are freed with the cache (earlier builds lost them each time new art arrived).
-static void clearArtCache() {
-  for (auto& kv : artCache) for (gfx::Image* im : {kv.second.img, kv.second.back, kv.second.spineImg, kv.second.snap}) if (im) gfx::imageDestroy(im);
-  artCache.clear();
-}
-// An image file (JPEG or PNG) as a texture; px gets its pixels (RGBA) when asked.
-// An image of one flat colour (a placeholder some art sources have, e.g. a plain green box back): no art.
-static bool plainImage(const vector<uint32_t>& px) {
-  if (px.size() < 64) return true;
-  double sum[3] = {0, 0, 0}, sq[3] = {0, 0, 0}; int n = 0;
-  for (size_t i = 0; i < px.size(); i += px.size() / 997 + 1, n++)
-    for (int k = 0; k < 3; k++) { const double v = (px[i] >> (8 * k)) & 255; sum[k] += v; sq[k] += v * v; }
-  double var = 0;
-  for (int k = 0; k < 3; k++) var += sq[k] / n - (sum[k] / n) * (sum[k] / n);
-  return var < 3 * 6 * 6;  // under about 6 levels of spread in each channel
-}
-static gfx::Image* loadArtImage(const string& path, vector<uint32_t>* px = nullptr, int* w = nullptr, int* h = nullptr) {
-  int iw = 0, ih = 0, n = 0;
-  // a damaged file: refused before decoding when its size is absurd (downloads are at most 640 px)
-  if (!stbi_info(path.c_str(), &iw, &ih, &n) || iw <= 0 || ih <= 0 || iw > 4096 || ih > 4096) return nullptr;
-  unsigned char* d = stbi_load(path.c_str(), &iw, &ih, &n, 4);
-  if (!d) return nullptr;
-  gfx::Image* im = gfx::imageCreateSmooth(iw, ih, (const uint32_t*)d);
-  if (px) px->assign((const uint32_t*)d, (const uint32_t*)d + (size_t)iw * ih);
-  if (w) *w = iw;
-  if (h) *h = ih;
-  stbi_image_free(d);
-  return im;
-}
-// Covers are decoded (JPEG / PNG) on their own thread, the ones on screen first, then a page above and below;
-// the main thread only makes textures of them (a few a frame), so paging fast does not stall or show empty slots
-// for long.
-struct CoverJob { string name, path; };
-struct CoverDone { string name; int w = 0, h = 0; unsigned char* px = nullptr; };
-static Mutex coverMx; static CondVar coverCv;
-static vector<CoverJob> coverWanted;  // what to decode next, most wanted first (set again every frame)
-static vector<CoverDone> coverDone;   // decoded, waiting for their textures
-static std::set<string> coverBusy;    // being decoded now
-static const int COVER_THREADS = 3;
-static Thread coverThreads[COVER_THREADS]; static int coverThreadCount = 0; static bool coverThreadUp = false, coverStopping = false;
-static vector<string> coverWantNow;   // this frame's wanted covers, in order
-static void coverMain(void*) {
-  for (;;) {
-    mutexLock(&coverMx);
-    while (!coverStopping && coverWanted.empty()) condvarWait(&coverCv, &coverMx);
-    if (coverStopping) { mutexUnlock(&coverMx); return; }
-    const CoverJob job = coverWanted.front();
-    coverWanted.erase(coverWanted.begin());
-    coverBusy.insert(job.name);
-    mutexUnlock(&coverMx);
-    CoverDone d; d.name = job.name;
-    int iw = 0, ih = 0, n = 0;
-    if (stbi_info(job.path.c_str(), &iw, &ih, &n) && iw > 0 && ih > 0 && iw <= 4096 && ih <= 4096) d.px = stbi_load(job.path.c_str(), &d.w, &d.h, &n, 4);
-    mutexLock(&coverMx);
-    coverDone.push_back(d); coverBusy.erase(job.name);
-    mutexUnlock(&coverMx);
-  }
-}
-static void coverLoaderStart() {
-  if (coverThreadUp) return;
-  mutexInit(&coverMx); condvarInit(&coverCv); coverStopping = false;
-  // on the process's other cores (not the menu's own), one each where there are enough
-  u64 mask = 0; svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
-  const int own = (int)svcGetCurrentProcessorNumber();
-  vector<int> cores;
-  for (int c = 0; c < 64; c++) if ((mask >> c) & 1 && c != own) cores.push_back(c);
-  if (cores.empty()) cores.push_back(-2);
-  for (int i = 0; i < COVER_THREADS; i++) {
-    Thread& th = coverThreads[coverThreadCount];
-    if (R_SUCCEEDED(threadCreate(&th, coverMain, nullptr, nullptr, 256 * 1024, 0x2E, cores[i % cores.size()])) && R_SUCCEEDED(threadStart(&th))) coverThreadCount++;
-  }
-  coverThreadUp = coverThreadCount > 0;
-}
-// The app's exit: the thread ends before the program does (hbloader runs the next one in this process).
-static void coverLoaderStop() {
-  if (!coverThreadUp) return;
-  mutexLock(&coverMx); coverStopping = true; coverWanted.clear(); condvarWakeAll(&coverCv); mutexUnlock(&coverMx);
-  for (int i = 0; i < coverThreadCount; i++) { threadWaitForExit(&coverThreads[i]); threadClose(&coverThreads[i]); }
-  coverThreadCount = 0; coverThreadUp = false;
-  for (CoverDone& d : coverDone) if (d.px) stbi_image_free(d.px);
-  coverDone.clear();
-}
-// A cover wanted now (drawn, or a page away): its texture if made; asked for if not decoded yet.
-// The favourite mark: a yellow five-pointed star with a soft dark edge, drawn once into an image (4 x 4 samples
-// a pixel, so its edges are smooth); made again if the graphics were (SW2PS2 after a Vulkan game).
-static gfx::Image* starImg = nullptr;
-static gfx::Image* starImage() {
-  if (starImg) return starImg;
-  const int S = 96;
-  vector<uint32_t> px((size_t)S * S, 0);
-  auto inStar = [](float x, float y, float cx, float cy, float R) {  // even-odd test against the star's outline
-    float vx[10], vy[10];
-    for (int k = 0; k < 10; k++) { const float a = (-90.0f + k * 36.0f) * 3.14159265f / 180, r = (k & 1) ? R * 0.42f : R; vx[k] = cx + r * cosf(a); vy[k] = cy + r * sinf(a); }
-    bool in = false;
-    for (int i = 0, j = 9; i < 10; j = i++)
-      if (((vy[i] > y) != (vy[j] > y)) && (x < (vx[j] - vx[i]) * (y - vy[i]) / (vy[j] - vy[i]) + vx[i])) in = !in;
-    return in;
-  };
-  const float cx = S / 2.0f, cy = S / 2.0f + S * 0.04f, R = S * 0.5f;
-  for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
-    int edge = 0, fill = 0;
-    for (int sy = 0; sy < 4; sy++) for (int sx = 0; sx < 4; sx++) {
-      const float fx = x + (sx + 0.5f) / 4, fy = y + (sy + 0.5f) / 4;
-      if (inStar(fx, fy, cx, cy, R * 0.86f)) fill++;
-      else if (inStar(fx, fy, cx, cy, R)) edge++;
-    }
-    const float f = fill / 16.0f, e = edge / 16.0f;
-    // yellow (f2c94c) over a dark edge (1a1300 at 60%)
-    const float a = f + e * 0.6f;
-    if (a <= 0) continue;
-    const float r = (0xf2 * f + 0x1a * e * 0.6f) / a, g = (0xc9 * f + 0x13 * e * 0.6f) / a, b = (0x4c * f + 0x00 * e * 0.6f) / a;
-    px[(size_t)y * S + x] = (uint32_t)r | ((uint32_t)g << 8) | ((uint32_t)b << 16) | ((uint32_t)(a * 255) << 24);
-  }
-  starImg = gfx::imageCreateSmooth(S, S, px.data());
-  return starImg;
-}
-static gfx::Image* coverFor(const string& name) {
-  Cover& c = coverCache[name];
-  c.used = nowMs();
-  if (!c.tried) coverWantNow.push_back(name);
-  return c.img;
-}
-static bool coverMissing(const string& name) { auto it = coverCache.find(name); return it != coverCache.end() && it->second.tried && !it->second.img; }
-// Once a frame: textures for what was decoded (a few), the wanted list handed over, the cache kept in size.
-static void coverFrame() {
-  if (!coverThreadUp) coverLoaderStart();
-  vector<CoverDone> got;
-  mutexLock(&coverMx);
-  const size_t take = std::min<size_t>(6, coverDone.size());
-  got.assign(coverDone.begin(), coverDone.begin() + take);
-  coverDone.erase(coverDone.begin(), coverDone.begin() + take);
-  coverWanted.clear();
-  std::set<string> queued;
-  for (const string& n : coverWantNow)
-    if (!queued.count(n) && !coverBusy.count(n)) { queued.insert(n); coverWanted.push_back(CoverJob{n, boxart::artPath(artSystem(), n)}); }
-  if (!coverWanted.empty()) condvarWakeAll(&coverCv);
-  mutexUnlock(&coverMx);
-  coverWantNow.clear();
-  for (CoverDone& d : got) {  // (a reload: the old image stays on screen until now)
-    auto it = coverCache.find(d.name);
-    if (it == coverCache.end()) { if (d.px) stbi_image_free(d.px); continue; }
-    Cover& c = it->second;
-    gfx::Image* fresh = d.px ? gfx::imageCreateSmooth(d.w, d.h, (const uint32_t*)d.px) : nullptr;
-    if (d.px) stbi_image_free(d.px);
-    if (c.img) gfx::imageDestroy(c.img);
-    c.img = fresh; c.tried = true;
-  }
-  while (coverCache.size() > COVER_MAX) {  // the longest unseen go
-    auto old = coverCache.begin();
-    for (auto it = coverCache.begin(); it != coverCache.end(); ++it) if (it->second.used < old->second.used) old = it;
-    if (old->second.img) gfx::imageDestroy(old->second.img);
-    coverCache.erase(old);
-  }
-}
-static ArtTex& artFor(const string& name) {
-  ArtTex& a = artCache[name];
-  if (a.tried) return a;
-  a.tried = true;
-  {  // details
-    string t; Json j;
-    if (readText(boxart::infoPath(artSystem(), name), t) && Json::parse(t, j) && j.type == Json::OBJ) {
-      auto str = [&](const char* k) { const Json* v = j.get(k); return v && v->isStr() ? v->s : string(); };
-      a.hasInfo = true; a.title = str("title"); a.bio = str("bio"); a.source = str("source");
-      a.line = !str("publisher").empty() ? str("publisher") : str("developer");
-      string tv = str("region"); if (tv.empty()) tv = boxart::tvSystem(name);  // (details downloaded before the region was saved: the file name's)
-      for (const string& part : {str("year"), str("genre"), tv}) if (!part.empty()) a.line2 += (a.line2.empty() ? "" : "  \u00b7  ") + part;
-    }
-  }
-  vector<uint32_t> px; int w = 0, h = 0;
-  a.img = loadArtImage(boxart::artPath(artSystem(), name), &px, &w, &h);
-  if (!a.img) { record("art: %s: no art", name.c_str()); return a; }
-  {  // the back: not a flat placeholder
-    vector<uint32_t> bpx;
-    a.back = loadArtImage(boxart::backPath(artSystem(), name), &bpx);
-    if (a.back && plainImage(bpx)) { gfx::imageDestroy(a.back); a.back = nullptr; }
-  }
-  {  // the side: its proportions give the box's depth, its average colour the two plain edges
-    vector<uint32_t> spx; int sw = 0, sh = 0;
-    a.spineImg = loadArtImage(boxart::spinePath(artSystem(), name), &spx, &sw, &sh);
-    if (a.spineImg && plainImage(spx)) { gfx::imageDestroy(a.spineImg); a.spineImg = nullptr; }  // (a flat placeholder)
-    if (a.spineImg && sw > 0 && sh > 0) {
-      a.sideRatio = (float)std::min(sw, sh) / std::max(sw, sh);
-      double r = 0, g = 0, b = 0;
-      for (uint32_t q : spx) { r += q & 255; g += (q >> 8) & 255; b += (q >> 16) & 255; }
-      const double n = (double)spx.size() * 255;
-      a.sideColor = Color{(float)(r / n), (float)(g / n), (float)(b / n), 1};
-    }
-  }
-  record("art: %s: %dx%d front%s%s", name.c_str(), w, h, a.back ? ", back" : "", a.spineImg ? ", spine" : "");
-  // the top and bottom: the front's left edge, averaged and darkened
-  double r = 0, g = 0, b = 0; const int edge = std::max(1, w / 30);
-  for (int y = 0; y < h; y++) for (int x = 0; x < edge; x++) { const uint32_t p = px[y * w + x]; r += p & 255; g += (p >> 8) & 255; b += (p >> 16) & 255; }
-  const double n = (double)h * edge * 255;
-  a.spine = Color{(float)(r / n * 0.8), (float)(g / n * 0.8), (float)(b / n * 0.8), 1};
-  return a;
-}
-// A box's depth against its front's height, by region (real boxes measured roughly).
+#include "art.inc"  // (shared: sw2ui/source)
 static float boxDepthRatio(const string& region) { return region == "jp" ? 0.18f : 0.24f; }
 static void openSearch() {
   SwkbdConfig kbd;
@@ -1170,13 +823,7 @@ static string scaleLabel(int i) {
   return SCALES[i];
 }
 
-/* ---------------- Toasts and messages ---------------- */
-static void showToast(const string& t, double ms) { toastText = t; toastUntil = nowMs() + ms; }
-static void showMessage(const string& text, std::function<void()> then) { messageText = text; messageThen = then; messageNo = nullptr; messageAsk = false; mode = "message"; }
-static void showQuestion(const string& text, const string& yes, const string& no, std::function<void()> onYes, std::function<void()> onNo) {
-  messageText = text; messageThen = onYes; messageNo = onNo; messageAsk = true; messageYesLabel = yes; messageNoLabel = no; mode = "message";
-}
-
+#include "toasts.inc"  // (shared: sw2ui/source)
 /* ---------------- Timing and stats ---------------- */
 static double shownTimes[601];
 static int shownHead = 0, shownCount = 0;
@@ -1844,6 +1491,7 @@ static void pairControllers() {
   showToast(msg, 6000);
 }
 static bool resetMapArmed = false;
+static void openCredits();  // (credits.inc)
 static bool settingsByA = false;  // the row's action came from A (not left/right): for rows that do something
 
 /* ---------------- Settings screen ---------------- */
@@ -1915,7 +1563,7 @@ static int settingsCatOf(const string& label) {
 }
 static vector<SettingItem> settingsFor(int cat, bool adv) {
   vector<SettingItem> items;
-  if (cat == 3) for (auto& it : settingsItems()) if (it.label == "Theme") items.push_back(it);  // App's first row
+  if (cat == 3) for (auto& it : settingsItems()) if (it.label == "Theme") items.push_back(it);  // App's first rows
   if (cat == 3) items.push_back({"Advanced options", [] { return vector<string>{"Hidden", "Shown"}; }, [] { return showAdvanced ? 1 : 0; },
                                  [](int v) { showAdvanced = v != 0; rebuildSettings(); }});
   for (auto& it : settingsItems())
@@ -1923,6 +1571,7 @@ static vector<SettingItem> settingsFor(int cat, bool adv) {
   if (adv && cat == 3)
     items.push_back({"Reset all settings", [] { return vector<string>{"Press {A}", "Press {A} again to confirm"}; }, [] { return resetArmed ? 1 : 0; },
                      [](int v) { if (resetArmed) { resetArmed = false; resetAllSettings(); gfx::setHighRefresh(displayMode == 1); rebuildSettings(); settingsIndex = 0; settingsTop = 0; showToast("All settings reset to defaults"); } else resetArmed = true; }});
+  if (cat == 3) items.push_back({"Licences & credits", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) openCredits(); }});
   if (cat == 3) items.push_back({"Version", [] { return vector<string>{"v" APP_VERSION}; }, [] { return 0; }, nullptr});  // shown, not changeable
   return items;
 }
@@ -1939,698 +1588,9 @@ static int settingsFixedRows() {
   return rows;
 }
 
-/* ---------------- Drawing helpers ---------------- */
-static const float LH = 1.15f;  // CSS "normal" line height, approximately
-// Text vertically centred in a box.
-// Button names in text: "{A}" "{B}" "{X}" "{Y}" are drawn as the letter, or -- while a single Joy-Con
-// is connected, whose buttons have no letters that match -- as the position glyph Nintendo and Steam
-// use: four dots in a diamond, the one to press filled (A right, B bottom, X top, Y left).
-static bool singleJoyConConnected = false;  // updated each frame (main loop)
-static int glyphToken(const string& s, size_t i) {  // 0-3 for {A} {B} {X} {Y} at i, else -1
-  if (i + 2 >= s.size() || s[i] != '{' || s[i + 2] != '}') return -1;
-  const char* k = strchr("ABXY", s[i + 1]);
-  return k && s[i + 1] ? (int)(k - "ABXY") : -1;
-}
-static float glyphWidth(float size) { return size * 1.15f; }
-static void drawFaceGlyph(int which, float x, float y, float size, Color c) {  // in a size x size box
-  const float r = size * 0.17f, d = size * 0.31f, cx = x + glyphWidth(size) / 2, cy = y + size * 0.62f;
-  static const float DX[4] = {1, 0, 0, -1}, DY[4] = {0, 1, -1, 0};  // A right, B bottom, X top, Y left
-  for (int k = 0; k < 4; k++) {
-    const float px = cx + DX[k] * d - r, py = cy + DY[k] * d - r;
-    if (k == which) gfx::rect(px, py, r * 2, r * 2, c, r);
-    else gfx::rect(px, py, r * 2, r * 2, Color{0, 0, 0, 0}, r, std::max(1.0f, size * 0.07f), c);
-  }
-}
-static float glyphTextWidth(const string& s, float size, gfx::Font f = gfx::REGULAR) {
-  if (s.find('{') == string::npos) return gfx::textWidth(s, size, f);
-  float w = 0; string run;
-  for (size_t i = 0; i < s.size(); i++) {
-    const int g = glyphToken(s, i);
-    if (g < 0) { run += s[i]; continue; }
-    w += gfx::textWidth(run, size, f); run.clear();
-    w += singleJoyConConnected ? glyphWidth(size) : gfx::textWidth(string(1, "ABXY"[g]), size, f);
-    i += 2;
-  }
-  return w + gfx::textWidth(run, size, f);
-}
-static float glyphText(const string& s, float x, float y, float size, Color c, gfx::Font f = gfx::REGULAR) {
-  if (s.find('{') == string::npos) return gfx::text(s, x, y, size, c, f);
-  float x0 = x; string run;
-  auto flush = [&]() { if (!run.empty()) { gfx::text(run, x, y, size, c, f); x += gfx::textWidth(run, size, f); run.clear(); } };
-  for (size_t i = 0; i < s.size(); i++) {
-    const int g = glyphToken(s, i);
-    if (g < 0) { run += s[i]; continue; }
-    flush();
-    if (singleJoyConConnected) { drawFaceGlyph(g, x, y, size, c); x += glyphWidth(size); }
-    else { const string l(1, "ABXY"[g]); gfx::text(l, x, y, size, c, f); x += gfx::textWidth(l, size, f); }
-    i += 2;
-  }
-  flush();
-  return x - x0;
-}
-static float textMid(const string& s, float x, float y, float h, float size, Color c, gfx::Font f = gfx::REGULAR) {
-  return glyphText(s, x, y + (h - size * 1.25f) / 2, size, c, f);
-}
-// A button's letter or symbol (A, -, +, LS, x, F...): its ink centred on (mx, my), not its font box (a capital
-// has empty room on its right and none below; a minus sign sits at a letter's middle height, not the box's).
-static void inkMid(const string& s, float mx, float my, float size, Color c, gfx::Font f = gfx::REGULAR) {
-  gfx::textCentered(s, mx, my, size, c, f);  // (in whole screen pixels)
-}
-// "< value >" selector, right-aligned at xr; returns its width.
-static float valueBox(const string& t, float xr, float y, float h, float size, bool active) {
-  Color c = col(active ? C_TEXT : C_DIM);
-  float wl = gfx::textWidth("<", size, gfx::BOLD), wt = glyphTextWidth(t, size), wr = gfx::textWidth(">", size, gfx::BOLD);
-  float total = wl + 10 + wt + 10 + wr, x = xr - total;
-  textMid("<", x, y, h, size, c, gfx::BOLD);
-  textMid(t, x + wl + 10, y, h, size, c);
-  textMid(">", x + wl + 10 + wt + 10, y, h, size, c, gfx::BOLD);
-  return total;
-}
-static vector<string> wrap(const string& text, float width, float size, gfx::Font f = gfx::REGULAR) {
-  vector<string> out;
-  size_t pos = 0;
-  while (pos <= text.size()) {
-    size_t e = text.find('\n', pos); if (e == string::npos) e = text.size();
-    string para = text.substr(pos, e - pos), line;
-    size_t i = 0;
-    // Keep leading spaces (indented lines in messages).
-    while (i < para.size() && para[i] == ' ') { line += ' '; i++; }
-    string lead = line;
-    while (i <= para.size()) {
-      size_t sp = para.find(' ', i); if (sp == string::npos) sp = para.size();
-      string word = para.substr(i, sp - i);
-      string next = line.size() > lead.size() ? line + " " + word : line + word;
-      if (line.size() > lead.size() && gfx::textWidth(next, size, f) > width) { out.push_back(line); line = word; }
-      else line = next;
-      i = sp + 1;
-    }
-    out.push_back(line);
-    pos = e + 1;
-  }
-  return out;
-}
-static void panelHeader(float x, float y, const string& title, const string& note) {
-  gfx::rect(x, y + 4, 10, 26, col(C_ACCENT), 2);
-  float w = textMid(title, x + 20, y, 34, 26, col(C_TEXT), gfx::BOLD);
-  if (!note.empty()) textMid(note, x + 20 + w + 12, y + 3, 34, 16, col(C_DIM));
-}
-static void scrollbar(float x, float y, float h, int total, int vis, int topIndex, int* topRef = nullptr) {
-  if (total <= vis) return;
-  const float bw = barW();
-  gfx::rect(x, y, bw, h, col(C_LINE), bw / 2);
-  float th = std::max(24.0f, roundf(h * vis / total));
-  gfx::rect(x, y + roundf((h - th) * topIndex / (total - vis)), bw, th, col(C_DIM), bw / 2);
-  if (topRef) addHit(x - 10, y, bw + 20, h, nullptr, [topRef, total, vis](int rows) {  // drag the thumb: the page follows
-    *topRef = std::max(0, std::min(total - vis, *topRef - rows * std::max(1, total / std::max(1, vis))));
-    touchScrolled = true;
-  });
-}
-
-/* ---------------- Screens ---------------- */
-static const float BTN_TEXT = 20, TAB_TEXT = 19;  // button and tab labels
-static const float LIST_HEAD = 26;  // column headings above the game list
-// A row of tabs with small L / R shoulder-button caps either side: L and R cycle them.
-static float tabWidth(const string& label) { return roundf(gfx::textWidth(label, TAB_TEXT) + 44); }
-static float equalTabsWidth(const vector<string>& labels) {  // equal tabs, each as wide as the widest needs
-  float w = 0; for (auto& l : labels) w = std::max(w, tabWidth(l));
-  return w * labels.size() + 8 * (labels.size() - 1);
-}
-static float tabsWidth(const vector<string>& labels) { float w = 0; for (auto& l : labels) w += tabWidth(l) + 8; return w - 8; }
-// A shoulder button's badge (the L / R tab markers): filled as the footer's button icons, fully round on its
-// outer side (the button's top corner) and nearly square on the side facing the tabs; L rounded on the left, R on
-// the right. Its letters centred on their ink, a unit toward the squared side, where the shape's weight is.
-static const float SHOULDER_W = 28, SHOULDER_GAP = 10;
-static void drawShoulder(const char* label, float bx, float cy, bool left) {
-  bx = roundf(bx);
-  const float h = 22, w = SHOULDER_W, by = roundf(cy + (tabH() - h) / 2);
-  gfx::rect(bx, by, w, h, keyFillOf(-1), h / 2);                                // round all round,
-  gfx::rect(left ? bx + w / 2 : bx, by, w / 2, h, keyFillOf(-1), 3);            // then squared on the inner side
-  inkMid(label, bx + w / 2 + (left ? 1.0f : -1.0f), by + h / 2, label[1] ? 12 : 14, keyInkOf(-1), gfx::BOLD);
-}
-static void drawTabBar(float cx, float cy, const vector<string>& labels, int sel, int focusTab, std::function<void(int)> onTab = nullptr, bool caps = true, float fillW = 0) {  // focusTab: the tab the cursor is on, -1 none; fillW: equal tabs across this width
-  cx = roundf(cx); cy = roundf(cy);  // whole pixels: a 1 px border at a fractional x can vanish
-  auto cap = [&](const char* label, float bx, bool left) { drawShoulder(label, bx, cy, left); };
-  if (caps) cap(singleJoyConConnected ? "SL" : "L", cx, true);
-  float tx = caps ? cx + 28 + 10 : cx;
-  for (size_t i = 0; i < labels.size(); i++) {
-    bool on = (int)i == sel, focus = (int)i == focusTab;
-    float w = fillW > 0 ? roundf((fillW - 8 * (labels.size() - 1)) / labels.size()) : tabWidth(labels[i]);
-    if (onTab && touchHolding(tx, cy - 6, w + 8, tabH() + 12)) focus = true;  // lit while the finger is on it
-    gfx::rect(tx, cy, w, tabH(), focus ? col(C_SEL) : on ? col(C_LINE) : Color{0, 0, 0, 0}, BTN_RADIUS, 1, col(focus ? C_ACCENT : C_LINE));
-    textMid(labels[i], tx + (w - gfx::textWidth(labels[i], TAB_TEXT)) / 2, cy, tabH(), TAB_TEXT, col(on ? C_TEXT : C_DIM));
-    if (onTab) addHit(tx, cy - 6, w + 8, tabH() + 12, [onTab, i] { onTab((int)i); });
-    tx += w + 8;
-  }
-  if (caps && !singleJoyConConnected) cap("R", tx + 2, false);  // (a single Joy-Con's SR pages instead)
-  if (onTab && caps) {  // the L / R caps: previous / next (a single Joy-Con's SL: next, round)
-    const int n = (int)labels.size(), back = singleJoyConConnected ? 1 : n - 1;
-    addHit(cx - 6, cy - 6, 40, tabH() + 12, [onTab, sel, n, back] { onTab((sel + back) % n); });
-    if (!singleJoyConConnected) addHit(tx - 4, cy - 6, 40, tabH() + 12, [onTab, sel, n] { onTab((sel + 1) % n); });
-  }
-}
-// A tab row's Back button (Settings, the in-game menu): after a divider at the row's right end.
-static const float BACK_W = 132, BACK_GAP = 12;  // (BACK_GAP: from the last tab; no divider)
-// The Back button at a tab row's right end (before its R badge): the B button's icon, as in the footer, and Back.
-static bool drawTabBack(float rowX, float rowW, float cy, bool focus, std::function<void()> tap) {
-  const float bx = rowX + rowW - BACK_W;
-  const bool held = touchHolding(bx, cy - 6, BACK_W, tabH() + 12), lit = focus || held;
-  gfx::rect(bx, cy, BACK_W, tabH(), held ? col(C_ACCENT, 0.35f) : focus ? col(C_SEL) : Color{0, 0, 0, 0}, BTN_RADIUS, 1, col(lit ? C_ACCENT : C_LINE));
-  const float kw = 26, lw = gfx::textWidth("Back", TAB_TEXT), kx = roundf(bx + (BACK_W - (kw + 8 + lw)) / 2), ky = roundf(cy + (tabH() - kw) / 2);
-  const Color fill = keyFillOf(1), ink = keyInkOf(1);  // (the theme's B colours, as in the footer)
-  if (singleJoyConConnected) { gfx::rect(kx, ky, kw, kw, fill, kw / 2); drawFaceGlyph(1, kx + (kw - glyphWidth(17)) / 2, ky + (kw - 17 * 1.25f) / 2, 17, ink); }
-  else gfx::badge("B", kx, ky, kw, kw, kw / 2, fill, 15, ink, gfx::BOLD);
-  textMid("Back", kx + kw + 8, cy, tabH(), TAB_TEXT, col(lit ? C_TEXT : C_DIM));
-  addHit(bx, cy - 6, BACK_W, tabH() + 12, tap);
-  return held;
-}
-// L / R through a tab row with a Back button: the tabs, then Back, and round again (Back is only highlighted).
-static void settingsStep(int d) {
-  const int n = (int)SETTINGS_CATS.size(), pos = settingsOnBack ? n : settingsCat, to = (pos + d + n + 1) % (n + 1);
-  if (to == n) { settingsOnBack = true; settingsIndex = -1; return; }
-  settingsOnBack = false; settingsCat = to; resetArmed = false; rebuildSettings(); if (settingsIndex >= 0) settingsIndex = 0; settingsTop = 0;
-}
-static void openMenu();
-static void menuStep(int d) {
-  const int n = (int)MENU_CATS.size(), pos = menuOnBack ? n : menuCat, to = (pos + d + n + 1) % (n + 1);
-  if (to == n) { menuOnBack = true; menuIndex = -1; return; }
-  menuOnBack = false; menuCat = to; const bool onTabs = menuIndex < 0; openMenu(); if (onTabs) menuIndex = -1;
-}
-// A tab row with a Back button: [L] tabs [Back] [R]. The L and R badges also step (tapped).
-static float tabRowTabsW(float rowW) { return rowW - (SHOULDER_W + SHOULDER_GAP) - BACK_GAP - BACK_W - (SHOULDER_GAP + SHOULDER_W); }
-static void drawRowShoulders(float rowX, float rowW, float cy, std::function<void(int)> step) {
-  drawShoulder(singleJoyConConnected ? "SL" : "L", rowX, cy, true);
-  drawShoulder(singleJoyConConnected ? "SR" : "R", rowX + rowW - SHOULDER_W, cy, false);
-  addHit(rowX - 6, cy - 6, SHOULDER_W + 12, tabH() + 12, [step] { step(-1); });
-  addHit(rowX + rowW - SHOULDER_W - 6, cy - 6, SHOULDER_W + 12, tabH() + 12, [step] { step(1); });
-}
-// Game rows that fit: the screen less the window's padding, the header row, the column headings,
-// the footer and the list's own padding.
-static const float SCREEN_MARGIN = 24;  // the game list's window fills the screen but for this margin
-static int maxRows() { return std::max(3, (int)((gfx::UI_H - 2 * SCREEN_MARGIN - 36 - tabRowH() - 10 - LIST_HEAD - 12 - (btnH() + 14) - 12) / ROW_H)); }
-
-// The game list: title; tabs | search field, sort (what you see); the list; a footer of button
-// legends (what you do), each also a touch button. Every control keeps one size and place.
-static const float BUB = 18;  // header controls' text
-static const float SEARCH_MIN = 240;  // the search field: at least this, otherwise the room left in the header row
-static float sortWidth() {
-  float w = 0;
-  for (auto& l : ROM_SORT_LABELS) w = std::max(w, gfx::textWidth("Sort: " + l, BUB));
-  return roundf(w + 40);
-}
-struct Legend { const char* key; string label; std::function<void()> tap; bool lit; };
-// A theme with very thick borders (Retro Red): extra room, in UI units, inside each footer button (borders are
-// drawn inward) and between them, so the borders do not crowd the labels or each other. 0 for the others.
-static float thickPad() { return gfx::borderScale > 2 ? roundf(2 * (gfx::borderScale - 1)) : 0; }
-static float legendWidth(const vector<string>& labels) {  // the widest of a legend's labels, with its badge
-  float w = 0; for (auto& l : labels) w = std::max(w, gfx::textWidth(l, BTN_TEXT));
-  return roundf(30 + 10 + w + 28 + 2 * thickPad());
-}
-// The footer's buttons, left to right, by their action (pressFooter): Play 0, Favourite 1, Search 2, Refresh 4 (Y),
-// Settings 3 (X), Sort 7 (the next sort order, as the header's), View 9 (the four views in turn), Exit 5.
-static const int FOOT_IDS[8] = {0, 1, 2, 4, 3, 7, 9, 5};  // (Y Refresh, X Settings)
-static const int FOOT_N = 8, FOOT_EXIT = 7;  // (Exit's place)
-static vector<float> footerWidths(float room = 1e9f) {  // every footer button one width: the longest label's, or less to fit the row
-  const float natural = legendWidth({"Play", "Favourite", "Search", "Settings", "Refresh", "Sort", "View", "Exit", "Confirm exit"});
-  return vector<float>(FOOT_N, std::min(natural, floorf((room - (FOOT_N + 1) * (6 + thickPad())) / FOOT_N)));
-}
-// The four views in turn (View, the right stick press): list or grid, each with or without the details panel.
-static void cycleView() {
-  static const struct { bool grid, panel; const char* name; } VIEWS[4] = {
-      {false, true, "List & details"}, {false, false, "List"}, {true, true, "Grid & details"}, {true, false, "Grid"}};
-  int at = 0;
-  for (int i = 0; i < 4; i++) if (VIEWS[i].grid == gridView && VIEWS[i].panel == detailsPanel) at = i;
-  const auto& v = VIEWS[(at + 1) % 4];
-  gridView = v.grid; detailsPanel = v.panel; touchScrolled = false;
-  saveSettings(); showToast(v.name);
-}
-static float bioScroll = 0, bioScrollMax = 0, artYaw = 0, artPitch = 0;  // the panel: description scroll, the box's turn (by touch)
-static double artSince = 0;  // when this game was highlighted (the box's swing starts from the centre)
-static double artTouchedAt = 0;  // the last time a finger turned the box (let go: it eases back)
-static string artPanelGame;
-static void drawArtPanel(float x, float y, float w, float h, const Rom* rom) {
-  gfx::rect(x, y, w, h, col(C_BG), 10, 1, col(C_LINE));
-  if (!rom) return;
-  if (artPanelGame != rom->name) { artPanelGame = rom->name; bioScroll = 0; artYaw = artPitch = 0; artSince = nowMs(); }  // a new game: from the top, unturned
-  ArtTex& a = artFor(rom->name);
-  // the box: high in the panel; drag on it to turn it any way
-  const float boxH = std::min(h * 0.54f, w * 1.0f), pad = 16;
-  float boxCY = y + boxH * 0.5f, boxBottom = y + 60;  // (set from the box's own size below)
-  // where the title and details go: under the box, or beside a tall box (its description then full width below both)
-  float detX = x + pad, detW = w - 2 * pad, detTop = -1, boxCX = x + w / 2, boxHitW = w;
-  if (a.img) {
-    // one box shape for every game (its art stretched the little it differs), so nothing moves between games:
-    // a landscape box for art wider than tall (the SNES's own boxes), a portrait one otherwise
-    const float artAspect = (float)gfx::imageWidth(a.img) / gfx::imageHeight(a.img);
-    const float aspect = artAspect >= 1 ? 1.37f : 0.72f;
-    float fw = w * 0.7f, fh = fw / aspect;
-    if (fh > boxH * 0.82f) { fh = boxH * 0.82f; fw = fh * aspect; }
-    // close to the panel's top (the slight tilt and perspective need a little room above and below)
-    boxCY = y + 10 + fh * 0.56f + fh * 0.10f;  // (shifted down by a tenth of the box)
-    boxBottom = boxCY + fh * 0.56f;
-    if (aspect < 1) {  // a tall box (NES, PS2): in the top left, the details beside it
-      fw = w * 0.42f; fh = fw / aspect;
-      if (fh > h * 0.5f) { fh = h * 0.5f; fw = fh * aspect; }
-      boxCX = x + pad + fw * 0.62f;  // (room for its swing)
-      boxCY = y + 12 + fh * 0.56f;
-      boxBottom = boxCY + fh * 0.56f;
-      boxHitW = fw * 1.25f + pad;
-      detX = x + pad + fw * 1.25f + 10; detW = x + w - pad - detX; detTop = y + 18;
-    }
-    {  // let go: ease back to the normal swing (the shortest way round)
-      static double last = 0; const double now = nowMs(), dt = last ? std::min(0.1, (now - last) / 1000.0) : 0; last = now;
-      if (!(touchIsDown && now - artTouchedAt < 150)) {
-        artYaw = fmodf(artYaw, 360); if (artYaw > 180) artYaw -= 360; if (artYaw < -180) artYaw += 360;
-        artPitch = fmodf(artPitch, 360); if (artPitch > 180) artPitch -= 360; if (artPitch < -180) artPitch += 360;
-        const float k = (float)exp(-dt * 8);  // about half a second
-        artYaw *= k; artPitch *= k;
-        if (fabsf(artYaw) < 0.05f) artYaw = 0;
-        if (fabsf(artPitch) < 0.05f) artPitch = 0;
-      }
-    }
-    // an even, slow swing left and right, from facing straight ahead when the game is highlighted
-    const float swing = 32 * sinf((float)((nowMs() - artSince) / 1000.0) * 0.55f);
-    const float yaw = swing + artYaw, pitch = 6 + artPitch;
-    // for now (until the ScreenScraper sides): the front's art on a black box
-    gfx::clip((int)x + 2, (int)y + 2, (int)w - 4, (int)h - 4);  // never past the panel's border, however it is turned
-    // the box's depth: from its side image's proportions (ScreenScraper), else a typical box's
-    const float depth = a.sideRatio > 0 ? std::max(fw, fh) * std::min(0.35f, std::max(0.03f, a.sideRatio)) : fh * boxDepthRatio(boxart::region(rom->name));
-    gfx::box3D(a.img, a.back, a.spineImg, boxCX, boxCY, fw, fh, depth, yaw, pitch, a.sideColor);
-    gfx::noClip();
-    addMoveHit(x, y, boxHitW, std::max(boxH, boxBottom - y), [](float dx, float dy) { artYaw += dx * 0.6f; artPitch -= dy * 0.6f; artTouchedAt = nowMs(); });
-  } else {
-    const string msg = boxart::status().running ? boxArtProgress() : a.hasInfo ? "No box art found" : "";
-    if (!a.hasInfo && !boxart::status().running) {  // nothing at all yet: say where to get it
-      float my = y + 20;
-      for (auto& l : wrap("No box art or description. Go to Settings to download missing box art and descriptions.", w - 2 * 16, 17)) { gfx::text(l, x + 16, my, 17, col(C_DIM)); my += 24; }
-      return;
-    }
-    textMid(msg, x + (w - gfx::textWidth(msg, 16)) / 2, y + 20, 22, 16, col(C_DIM));
-  }
-  // the details: title, developer / year / genre, the description (it scrolls: touch, or the right stick)
-  const bool beside = detTop >= 0;  // a tall box: the details beside it (then a screenshot), the description below
-  const bool flow = false; const float off = 0;
-  float ty = beside ? detTop : boxBottom + 10;  // the details: beside a tall box, otherwise straight under the box
-  const float tw = w - 2 * pad, bottom = y + h - pad;
-  const string title = a.hasInfo && !a.title.empty() ? a.title : stripNes(rom->name);
-  // the year and the genre: one line ("1995  ·  RPG"), or, beside a tall box, each on its own line
-  vector<string> line2s;
-  if (!a.line2.empty()) {
-    if (!beside) line2s.push_back(a.line2);
-    else { const string sep = "  \u00b7  "; size_t p = 0, q; while ((q = a.line2.find(sep, p)) != string::npos) { line2s.push_back(a.line2.substr(p, q - p)); p = q + sep.size(); } line2s.push_back(a.line2.substr(p)); }
-  }
-  if (beside) {  // beside a tall box: the box's back at the top, the details underneath ending level with the box's bottom
-    const float boxTop = boxCY - (boxBottom - boxCY);
-    const float faceTop = boxTop + (boxBottom - boxTop) * 0.05f, faceBottom = boxBottom - (boxBottom - boxTop) * 0.05f;  // its front face (not the tilt)
-    float detH = wrap(title, detW, 22, gfx::BOLD).size() * 28.0f;
-    if (!a.line.empty()) detH += wrap(a.line, detW, 17).size() * 24.0f;
-    for (const string& l2 : line2s) detH += wrap(l2, detW, 17).size() * 24.0f;
-    // the back and the details under it, as one block centred on the box
-    float bw = 0, bh = 0;
-    if (a.back) {  // the column's full width, smaller only if the block would be taller than the box
-      const float ba = (float)gfx::imageWidth(a.back) / gfx::imageHeight(a.back);
-      const float room = faceBottom - faceTop - detH - 10;
-      bw = detW; bh = bw / ba;
-      if (bh > room) { bh = std::max(0.0f, room); bw = bh * ba; }
-      if (bh <= 30) bw = bh = 0;
-    }
-    const float blockH = (bh > 0 ? bh + 10 : 0) + detH;
-    float top = std::max(y + 12, boxCY - blockH / 2);
-    if (bh > 0) { gfx::imageDraw(a.back, detX, top, bw, bh); top += bh + 10; }
-    ty = top;
-  }
-  for (auto& l : wrap(title, detW, 22, gfx::BOLD)) { if (ty + 28 > bottom) break; gfx::text(l, detX, ty, 22, col(C_TEXT), gfx::BOLD); ty += 28; }
-  if (!a.line.empty()) for (auto& l : wrap(a.line, detW, 17)) { if (ty + 24 > bottom) break; gfx::text(l, detX, ty + 2, 17, col(C_TEXT)); ty += 24; }
-  for (const string& l2 : line2s) for (auto& l : wrap(l2, detW, 17)) { if (ty + 24 > bottom) break; gfx::text(l, detX, ty + 2, 17, col(C_TEXT)); ty += 24; }
-  if (beside) {  // under the details, beside the box: a gameplay screenshot, as large as fits; then the description below both
-    ty = std::max(ty, boxBottom + 4);
-  }
-  bioScrollMax = 0;
-  if (!a.hasInfo) {
-    for (auto& l : wrap("No description. Go to Settings to download missing box art and descriptions.", tw, 17)) { if (ty + 24 > bottom) break; gfx::text(l, x + pad, ty + 4, 17, col(C_DIM)); ty += 24; }
-    return;
-  }
-  if (a.bio.empty()) { if (ty + 24 <= bottom) gfx::text("No description found", x + pad, ty + 4, 17, col(C_DIM)); return; }
-  const float BIO = 18, LINE = 26;
-  // the description's lines: beside a tall box (its column) while level with it, then full width
-  struct BioLine { string text; bool last; float lx, lw, cy; };  // cy: where it sits, unscrolled
-  vector<BioLine> lines;
-  const float startY = ty + off + 6;  // (unscrolled)
-  float cyAt = startY;
-  auto widthAt = [&](float cy, float& lx) { if (flow && cy < boxBottom + 4) { lx = detX; return detW; } lx = x + pad; return tw - 10; };
-  {
-    size_t p = 0;
-    while (p <= a.bio.size()) {
-      size_t e = a.bio.find('\n', p); if (e == string::npos) e = a.bio.size();
-      const string para = a.bio.substr(p, e - p);
-      vector<string> ws; { size_t q = 0; while (q < para.size()) { size_t sp = para.find(' ', q); if (sp == string::npos) sp = para.size(); if (sp > q) ws.push_back(para.substr(q, sp - q)); q = sp + 1; } }
-      size_t k = 0;
-      if (ws.empty()) { cyAt += LINE; }
-      while (k < ws.size()) {
-        float lx; const float lw = widthAt(cyAt, lx);
-        string line = ws[k++];
-        while (k < ws.size() && gfx::textWidth(line + " " + ws[k], BIO) <= lw) line += " " + ws[k++];
-        lines.push_back(BioLine{line, k >= ws.size(), lx, lw, cyAt});
-        cyAt += LINE;
-      }
-      p = e + 1;
-    }
-  }
-  const float areaTop = flow ? y + 4 : ty + 6, areaBottom = y + h - pad;
-  const float areaH = areaBottom - areaTop;
-  if (areaH < LINE) return;
-  // scrolling: the description's end reaching the panel's bottom
-  bioScrollMax = flow ? std::max(0.0f, cyAt - areaBottom) : std::max(0.0f, cyAt - startY - areaH);
-  bioScroll = std::max(0.0f, std::min(bioScrollMax, bioScroll));
-  const float shift = flow ? bioScroll : (startY - areaTop) + bioScroll;  // content y -> screen y
-  gfx::clip((int)x, (int)areaTop, (int)w, (int)areaH);
-  for (const BioLine& L : lines) {
-    const float ly = L.cy - shift;
-    if (ly + LINE < areaTop || ly > areaBottom) continue;
-    vector<string> ws; { size_t q = 0; while (q < L.text.size()) { size_t sp = L.text.find(' ', q); if (sp == string::npos) sp = L.text.size(); if (sp > q) ws.push_back(L.text.substr(q, sp - q)); q = sp + 1; } }
-    float wordsW = 0; for (auto& wd : ws) wordsW += gfx::textWidth(wd, BIO);
-    const float gap = ws.size() > 1 ? (L.lw - wordsW) / (ws.size() - 1) : 0;
-    if (L.last || ws.size() < 2 || gap > BIO * 1.6f) { gfx::text(L.text, L.lx, ly, BIO, col(C_TEXT)); continue; }  // a paragraph's end, or too stretched: as it is
-    float wx = L.lx;
-    for (auto& wd : ws) { gfx::text(wd, wx, ly, BIO, col(C_TEXT)); wx += gfx::textWidth(wd, BIO) + gap; }
-  }
-  gfx::noClip();
-  if (bioScrollMax > 0) {  // how far through: a thin bar
-    const float contentH = bioScrollMax + areaH, bh = std::max(24.0f, areaH * areaH / contentH), by = areaTop + (areaH - bh) * (bioScroll / bioScrollMax);
-    gfx::rect(x + w - 8, areaTop, 3, areaH, col(C_LINE), 1.5f);
-    gfx::rect(x + w - 8, by, 3, bh, col(C_DIM), 1.5f);
-  }
-  if (!flow) addMoveHit(x, areaTop, w, areaH, [](float, float dy) { bioScroll -= dy; });  // touch: drag the text
-}
-static void drawBrowser() {
-  const float padX = 20, padY = 18, gap = 12, divGap = 36;  // (divGap: the divider in its middle, 18 from the R badge and from the search box)
-  // the tabs with their L and R badges: [L] 10 tabs 10 [R] (drawTabBar's spacing), so the divider after them is centred
-  const float tabsW = (28 + 10) + tabsWidth(LIST_VIEWS) + (8 + 2 + 28), sortW = sortWidth();
-  const vector<float> fw = footerWidths(gfx::UI_W - 2 * SCREEN_MARGIN - 2 * 20 - 16);  // (the footer row: the window less its padding and the scroll bar's gutter)
-  float footW = 0; for (float w : fw) footW += w + 8;
-  const float titleW = roundf(10 + 12 + gfx::textWidth("SW2NES", 26, gfx::BOLD) + 24);  // accent bar, title, space before the tabs
-  const float headW = titleW + tabsW + divGap + SEARCH_MIN + gap + sortW;
-  const float winW = gfx::UI_W - 2 * SCREEN_MARGIN, innerW = winW - 2 * padX;  // the whole screen, but for the margin
-  (void)headW; (void)footW;  // (+16: the scroll bar's gutter)
-  int VIS = std::max(1, std::min((int)roms.size(), maxRows()));
-  if (!touchScrolled) {
-    if (selected < top) top = selected;
-    if (selected >= top + VIS) top = selected - VIS + 1;
-  }
-  if (top > std::max(0, (int)roms.size() - VIS)) top = std::max(0, (int)roms.size() - VIS);
-  string empty;
-  if (roms.empty() && !searchQuery.empty()) {
-    empty = string(listView == 1 ? "No favourites" : listView == 2 ? "No recently played games" : "No games") + " match \"" + searchQuery + "\".\n\n" +
-            "Clear the search with the \u00d7 in the search field, or press + to search for something else.";
-  } else if (roms.empty()) {
-    if (listView == 1) empty = "No favourites yet.\n\nHighlight a game in All or Recent and press - (or use the Favourite button).";
-    else if (listView == 2) empty = "No recently played games yet.";
-    else empty = "No games found in\n\n    " + romDir + "\n\nCopy .nes (or zipped) games there, or into folders inside it, for example over FTP, then choose Refresh. The folder can be changed in Settings.";
-  }
-  float listInnerW = innerW - 16;  // the scrollbar's gutter always kept: the list never changes width
-  // The games on the left, the highlighted game's box art (on a 3D box) on the right.
-  const float ART_W = detailsPanel ? roundf(listInnerW * 0.36f) : 0, gridW = detailsPanel ? listInnerW - ART_W - 16 : listInnerW;
-  vector<string> emptyLines = empty.empty() ? vector<string>() : wrap(empty, gridW - 32, 17);
-  float head = 0;  // (no line above the list: its column headings are inside it, at its top)
-  const float footH = btnH() + 14;
-  // the list takes all the height left (the screen, but for the margin)
-  float listH = gfx::UI_H - 2 * SCREEN_MARGIN - (padY * 2 + tabRowH() + 10 + head + 12 + footH);
-  float winH = padY * 2 + tabRowH() + 10 + head + listH + 12 + footH;
-  float x = (gfx::UI_W - winW) / 2, y = roundf((gfx::UI_H - winH) / 2);
-  gfx::rect(x, y, winW, winH, col(C_PANEL), 14, 1, col(C_LINE));
-  float cx = x + padX, cy = y + padY;
-  // One row: the title, tabs | search field, sort (the game count is in the list's heading, the
-  // version in Settings -> App), so the list gets the room.
-  gfx::rect(cx, cy + (tabH() - 26) / 2, 10, 26, col(C_ACCENT), 2);
-  { const bool it = gfx::italic; gfx::italic = false; textMid("SW2NES", cx + 22, cy, tabH(), 26, col(C_TEXT), gfx::BOLD); gfx::italic = it; }  // (the logo: upright)
-  // Tabs | search field, sort
-  drawTabBar(cx + titleW, cy, LIST_VIEWS, listView, focusArea == "tabs" ? (headIndex < 0 ? listView : headIndex < (int)LIST_VIEWS.size() ? headIndex : -1) : -1,
-             [](int i) { if (i != listView) { listView = i; roms.clear(); orderRoms(); } focusArea = "tabs"; headIndex = -1; }, true);  // L and R (SL / SR) cycle them: their badges show it
-  {
-    gfx::rect(roundf(cx + titleW + tabsW + divGap / 2) - 1, cy + 8, 2, tabH() - 16, col(C_LINE), 1);  // divider
-    // the search field takes the room from the divider to the sort control (right-aligned with the list's edge)
-    const float searchX = cx + titleW + tabsW + divGap, searchW = cx + listInnerW - sortW - gap - searchX;
-    float hx = searchX;
-    const bool searching = !searchQuery.empty();
-    {
-      const bool focus = focusArea == "tabs" && headIndex == (int)LIST_VIEWS.size(), lit = (footFlash == 6 && nowMs() < footFlashUntil) || touchHolding(hx, cy - 4, searchW - (searching ? 44 : 0), tabH() + 8);
-      gfx::rect(hx, cy, searchW, tabH(), lit ? col(C_ACCENT, 0.35f) : focus ? col(C_SEL) : col(C_BG), BTN_RADIUS, focus || lit ? 2 : 1, col(searching || focus || lit ? C_ACCENT : C_LINE));
-    }
-    const float clearW = searching ? 52 : 0;  // the x: a 30 circle, 14 in from the field's right edge (clear of its rounded corner)
-    const string shown = searching ? searchQuery : "Search games";
-    textMid(gfx::ellipsize(shown, searchW - 22 - clearW - 16, BUB), hx + 18, cy, tabH(), BUB, col(searching ? C_TEXT : C_DIM));
-    addHit(hx, cy - 4, searchW - clearW, tabH() + 8, [] { pressFooter(6); });
-    if (searching) {  // clear
-      const float bx = hx + searchW - clearW;
-      const bool cf = focusArea == "tabs" && headIndex == (int)LIST_VIEWS.size() + 1,
-                 cl = (footFlash == 8 && nowMs() < footFlashUntil) || touchHolding(bx - 4, cy - 4, clearW + 8, tabH() + 8);
-      const float d = 30, ox = hx + searchW - 14 - d, oy = roundf(cy + (tabH() - d) / 2);
-      gfx::badge("\u00d7", ox, oy, d, d, d / 2, cl ? col(C_ACCENT) : cf ? col(C_ACCENT, 0.6f) : col(C_LINE), 21, col(C_TEXT), gfx::REGULAR, cf ? 2 : 0, col(C_TEXT));
-      addHit(bx - 4, cy - 4, clearW + 8, tabH() + 8, [] { pressFooter(8); });
-    }
-    hx += searchW + gap;
-    const string sortT = "Sort: " + ROM_SORT_LABELS[romSortByView[listView]];
-    {
-      const bool focus = focusArea == "tabs" && headIndex == (int)LIST_VIEWS.size() + 2, lit = (footFlash == 7 && nowMs() < footFlashUntil) || touchHolding(hx, cy - 4, sortW, tabH() + 8);
-      gfx::rect(hx, cy, sortW, tabH(), lit ? col(C_ACCENT, 0.35f) : focus ? col(C_SEL) : Color{0, 0, 0, 0}, BTN_RADIUS, focus || lit ? 2 : 1, col(focus || lit ? C_ACCENT : C_LINE));
-    }
-    textMid(sortT, hx + (sortW - gfx::textWidth(sortT, BUB)) / 2, cy, tabH(), BUB, col(C_DIM));
-    addHit(hx, cy - 4, sortW, tabH() + 8, [] { pressFooter(7); });
-  }
-  cy += tabRowH() + 10;
-  // Columns from the right: Time Played, Last Played, Favourite.
-  const float metadataW = 128;
-  const float inner = barW() + 8;  // the scroll bar, inside the list on its right
-  const float timeC = cx + gridW - inner - 18 - metadataW / 2;
-  const float playedC = timeC - metadataW, favC = playedC - metadataW;
-  cy += head;
-  gfx::rect(cx, cy, gridW, listH, col(C_BG), 10, 1, col(C_LINE));
-  // the list's column headings, inside it at its top (the grid has no columns)
-  const float colHeadH = gridView || roms.empty() ? 0 : LIST_HEAD;
-  if (colHeadH > 0) {
-    const float hy = cy + 8;
-    gfx::text("Title", cx + 22, hy, headText(), col(C_DIM), gfx::BOLD);  // (over the games' names)
-    gfx::text("Time Played", timeC - gfx::textWidth("Time Played", headText(), gfx::BOLD) / 2, hy, headText(), col(C_DIM), gfx::BOLD);
-    gfx::text("Last Played", playedC - gfx::textWidth("Last Played", headText(), gfx::BOLD) / 2, hy, headText(), col(C_DIM), gfx::BOLD);
-    gfx::text("Favourite", favC - gfx::textWidth("Favourite", headText(), gfx::BOLD) / 2, hy, headText(), col(C_DIM), gfx::BOLD);
-  }
-  if (roms.empty()) {
-    float ly = cy + 16;
-    for (auto& l : emptyLines) { glyphText(l, cx + 16, ly, 17, col(C_TEXT)); ly += 17 * 1.45f; }
-  } else if (gridView) {  // the grid: a cover and a title for each game
-    const float gap = 14, areaX = cx + 12 + thickPad(), areaW = gridW - 24 - 2 * thickPad() - inner, areaY = cy + 12 + thickPad(), areaH = listH - 24 - 2 * thickPad();  // (room for a thick highlight border)
-    const float target = GRID_ASPECT >= 1 ? 190.0f : 150.0f;  // about this wide
-    const int cols = std::max(2, (int)((areaW + gap) / (target + gap)));
-    const float tileW = floorf((areaW - (cols - 1) * gap) / cols), coverH = roundf(tileW / GRID_ASPECT), capH = 28, tileH = coverH + capH + gap;
-    const int rows = std::max(1, (int)((areaH + gap) / tileH)), n = (int)roms.size(), totalRows = (n + cols - 1) / cols;
-    gridCols = cols; gridRowsShown = rows;
-    // The scroll position in pixels (UI units): a drag follows the finger, a flick glides on and slows, and the
-    // D-pad or paging slides it (eased) until the highlighted game is in view.
-    const float maxScroll = std::max(0.0f, totalRows * tileH - gap - areaH);
-    static double scrollAt = 0;
-    const double nowT = nowMs(), dt = scrollAt ? std::min(0.1, (nowT - scrollAt) / 1000.0) : 0;
-    scrollAt = nowT;
-    static int sbRow = -1, sbSet = -1;  // the scroll bar's row (it may move it)
-    if (sbSet >= 0 && sbRow != sbSet) { gridScroll = gridScrollTo = sbRow * tileH; gridFlingV = 0; touchScrolled = true; }
-    if (gridDragging && !touchIsDown) {  // the finger lifted: a quick one glides on
-      gridDragging = false;
-      if (fabsf(gridDragV) > 2) gridFlingV = gridDragV * 1.5f;
-    }
-    if (gridFlingV != 0) {
-      gridScroll += gridFlingV * (float)(dt * 120); gridFlingV *= (float)pow(0.95, dt * 120);
-      if (fabsf(gridFlingV) < 0.3f || gridScroll < 0 || gridScroll > maxScroll) gridFlingV = 0;
-      gridScrollTo = gridScroll;
-    }
-    if (!touchScrolled && !gridDragging) {  // the highlighted game in view
-      const float selTop = (selected / cols) * tileH, selBottom = selTop + tileH - gap;
-      if (selTop < gridScrollTo) gridScrollTo = selTop;
-      if (selBottom > gridScrollTo + areaH) gridScrollTo = selBottom - areaH;
-    }
-    gridScrollTo = std::max(0.0f, std::min(maxScroll, gridScrollTo));
-    // A move of the highlighted game slides the grid in a fixed 0.12 s, slowing to a clean stop (no long creep at
-    // the end); a new step during a slide carries on from where the grid is, so a held D-pad moves it steadily.
-    static float slideFrom = 0, slideTo = 0; static double slideStart = 0;
-    if (gridScrollTo != slideTo) { slideFrom = gridScroll; slideTo = gridScrollTo; slideStart = nowT; }
-    if (!gridDragging && gridFlingV == 0) {
-      const float u = (float)std::min(1.0, (nowT - slideStart) / 120.0), e = 1 - (1 - u) * (1 - u) * (1 - u);  // ease out
-      gridScroll = slideFrom + (slideTo - slideFrom) * e;
-    }
-    gridScroll = std::max(0.0f, std::min(maxScroll, gridScroll));
-    const int topRow = std::max(0, (int)(gridScroll / tileH));
-    // (to whole screen pixels: a move steps by the same amount each frame, not 1 and 2 pixels in turn)
-    const float scrollFrac = roundf((gridScroll - topRow * tileH) * UI_SCALE) / UI_SCALE;
-    top = topRow * cols;
-    addMoveHit(cx, cy, gridW, listH, [maxScroll](float, float dy) {  // drag: the grid follows the finger
-      gridDragging = true; gridFlingV = 0; touchScrolled = true;
-      gridScroll = std::max(0.0f, std::min(maxScroll, gridScroll - dy)); gridScrollTo = gridScroll;
-      gridDragV = gridDragV * 0.5f - dy * 0.5f;
-    });
-    // inside the panel's border, clear of its rounded corners: no cover is ever drawn over it or outside
-    gfx::clip((int)cx + 2, (int)cy + 4, (int)gridW - 4, (int)listH - 8);
-    for (int r = 0; r <= rows + 1; r++) for (int c = 0; c < cols; c++) {  // (and the rows cut off at the panel's edges)
-      const int idx = (topRow + r) * cols + c;
-      if (idx >= n) break;
-      const float tx = roundf(areaX + c * (tileW + gap)), ty = roundf((areaY + r * tileH - scrollFrac) * UI_SCALE) / UI_SCALE;
-      const Rom& rom = roms[idx];
-      const bool sel = idx == selected && (focusArea == "list" || focusArea == "buttons"), held = touchHolding(tx, ty, tileW, coverH + capH);
-      gfx::Image* const im = coverFor(rom.name);
-      {  // the highlight: hugging the cover's top (a cover shorter than its slot leaves no band above it), with room
-         // for a thick border (drawn inward) so the cover never covers it
-        float fTop = ty;
-        if (im) { const float ia = (float)gfx::imageWidth(im) / gfx::imageHeight(im); fTop = roundf(ty + coverH - std::min(coverH, tileW / ia)); }
-        const float m = 6 + thickPad(), fy = fTop - m, fh = ty + coverH + capH + 2 + thickPad() - fy;
-        if ((sel && focusArea == "list") || held) gfx::rect(tx - m, fy, tileW + 2 * m, fh, col(C_SEL), 8, 2, col(C_ACCENT));
-        else if (sel) gfx::rect(tx - m, fy, tileW + 2 * m, fh, Color{0, 0, 0, 0}, 8, 1, col(C_DIM));  // the game Play / Favourite act on
-      }
-      const string title = displayName(rom.name);
-      if (im) {  // fitted in its slot, standing on the slot's bottom
-        const float ia = (float)gfx::imageWidth(im) / gfx::imageHeight(im);
-        float dw = tileW, dh = tileW / ia;
-        if (dh > coverH) { dh = coverH; dw = coverH * ia; }
-        gfx::imageDraw(im, roundf(tx + (tileW - dw) / 2), roundf(ty + coverH - dh), roundf(dw), roundf(dh));
-      } else if (!coverMissing(rom.name)) {  // still loading: a quiet empty slot (no flash of a title card)
-        gfx::rect(tx, ty, tileW, coverH, col(C_PANEL, 0.45f), 6);
-      } else {  // no art: the title on a card
-        gfx::rect(tx, ty, tileW, coverH, col(C_PANEL), 6, 1, col(C_LINE));
-        vector<string> ls = wrap(title, tileW - 16, 16);
-        if (ls.size() > 5) ls.resize(5);
-        float ly = ty + (coverH - ls.size() * 21.0f) / 2;
-        for (auto& l : ls) { gfx::text(l, tx + (tileW - gfx::textWidth(l, 16)) / 2, ly, 16, col(C_DIM)); ly += 21; }
-      }
-      if (contains(favourites, rom.name)) {  // a favourite: a star in the corner
-        gfx::imageDraw(starImage(), tx + tileW - 30, ty + 4, 26, 26);
-      }
-      {  // the title: a long one under the highlighted cover scrolls (after 1 s), as in the list
-        const float cw = gfx::textWidth(title, rowSmall());
-        static int capIdx = -1; static double capSince = 0;
-        const bool lit = sel && focusArea == "list";
-        if (lit && idx != capIdx) { capIdx = idx; capSince = nowMs(); }
-        if (lit && cw > tileW) {
-          const double over = cw - tileW, speed = 40, cycle = 1.0 + over / speed + 1.5;
-          const double at = fmod((nowMs() - capSince) / 1000.0, cycle);
-          const float off = at < 1.0 ? 0 : (float)std::min(over, (at - 1.0) * speed);
-          gfx::clip((int)tx, (int)(ty + coverH), (int)tileW, (int)capH + 4);
-          textMid(title, tx - off, ty + coverH + 2, capH, rowSmall(), col(C_TEXT));
-          gfx::noClip();
-          gfx::clip((int)cx + 2, (int)cy + 4, (int)gridW - 4, (int)listH - 8);  // (the grid's own clip again)
-        } else {
-          const string cap = gfx::ellipsize(title, tileW, rowSmall());
-          textMid(cap, tx + (tileW - gfx::textWidth(cap, rowSmall())) / 2, ty + coverH + 2, capH, rowSmall(), col(sel ? C_TEXT : C_DIM));
-        }
-      }
-      addHit(tx, ty, tileW, coverH + capH, [idx] { if (focusArea == "list" && selected == idx) touchPress |= B_A; else { focusArea = "list"; selected = idx; } });
-    }
-    gfx::noClip();
-    gfx::rect(cx, cy, gridW, listH, Color{0, 0, 0, 0}, 10, 1, col(C_LINE));  // the border again, over the covers
-    for (int k = 1; k <= 2 * rows * cols; k++) {  // two pages above and below, decoded ahead (paging lands on covers ready)
-      const int below = (topRow + rows) * cols + k - 1, above = topRow * cols - k;
-      if (below < n) coverFor(roms[below].name);
-      if (above >= 0) coverFor(roms[above].name);
-    }
-    coverFrame();
-    sbRow = sbSet = topRow;
-    scrollbar(cx + gridW - barW() - 6, cy + 6, listH - 12, totalRows, rows, topRow, &sbRow);
-  } else {
-    addHit(cx, cy, gridW, listH, nullptr, [VIS](int rows) {  // drag: the page scrolls
-      top = std::max(0, std::min(std::max(0, (int)roms.size() - VIS), top + rows)); touchScrolled = true;
-    });
-    gfx::clip((int)cx, (int)cy, (int)gridW, (int)listH);
-    for (int i = 0; i < VIS && top + i < (int)roms.size(); i++) {
-      const Rom& r = roms[top + i];
-      float ry = cy + 6 + colHeadH + i * ROW_H, rx = cx + 6, rw = gridW - 12 - inner;
-      bool active = (top + i == selected && focusArea == "list") || touchHolding(cx + 6, cy + 6 + colHeadH + i * ROW_H, gridW - 12 - inner, ROW_H);
-      if (active) { gfx::rect(rx, ry, rw, ROW_H, col(C_SEL), 6); gfx::rect(rx, ry, 4, ROW_H, col(C_ACCENT), 2); }
-      else if (top + i == selected && focusArea == "buttons") gfx::rect(rx, ry, 4, ROW_H, col(C_DIM), 2);  // the game Play / Favourite act on
-      {  // tap: select, then start; the Favourite column toggles the mark
-        const int idx = top + i; const string nm = r.name;
-        addHit(rx, ry, rw, ROW_H, [idx] { if (focusArea == "list" && selected == idx) touchPress |= B_A; else { focusArea = "list"; selected = idx; } });
-        addHit(favC - metadataW / 2, ry, metadataW, ROW_H, [nm, idx] { focusArea = "list"; selected = idx; toggleFavourite(nm); });
-      }
-      bool fav = contains(favourites, r.name);
-      string played = playLabel(r.name);
-      if (!played.empty()) textMid(played, timeC - gfx::textWidth(played, rowSmall()) / 2, ry, ROW_H, rowSmall(), col(C_DIM));
-      if (fav) {  // a star, centred in the column and the row
-        const float sz = touchControls ? 30 : 26;
-        gfx::imageDraw(starImage(), roundf(favC - sz / 2), roundf(ry + (ROW_H - sz) / 2), sz, sz);
-      }
-      const string& date = lastPlayedLabel(r.name);
-      if (!date.empty()) textMid(date, playedC - gfx::textWidth(date, rowSmall()) / 2, ry, ROW_H, rowSmall(), col(C_DIM));
-      {  // the title: a long one on the highlighted row scrolls (after 1 s) to show the rest
-        const string title = displayName(r.name);
-        const float avail = favC - metadataW / 2 - rx - 28, tw = gfx::textWidth(title, rowText());
-        static int marqueeRow = -1; static double marqueeSince = 0;
-        if (active && top + i != marqueeRow) { marqueeRow = top + i; marqueeSince = nowMs(); }
-        if (active && tw > avail) {
-          const double over = tw - avail, speed = 40;  // UI units per second
-          const double cycle = 1.0 + over / speed + 1.5;  // wait, scroll, rest at the end
-          const double at = fmod((nowMs() - marqueeSince) / 1000.0, cycle);
-          const float off = at < 1.0 ? 0 : (float)std::min(over, (at - 1.0) * speed);
-          gfx::clip((int)(rx + 16), (int)ry, (int)avail, (int)ROW_H);
-          textMid(title, rx + 16 - off, ry, ROW_H, rowText(), col(C_TEXT));
-          gfx::noClip();
-          gfx::clip((int)cx, (int)cy, (int)gridW, (int)listH);  // (the list's own clip again)
-        } else textMid(gfx::ellipsize(title, avail, rowText()), rx + 16, ry, ROW_H, rowText(), col(C_TEXT));
-      }
-    }
-    gfx::noClip();
-    scrollbar(cx + gridW - barW() - 6, cy + 6 + colHeadH, listH - 12 - colHeadH, (int)roms.size(), VIS, top, &top);
-  }
-  if (auto& ba = boxart::status(); ba.running) {  // a box art download: how far, a badge in the list's bottom right
-    const int tot = ba.total.load(), dn = ba.done.load();
-    const string t = "Box art " + std::to_string(std::min(tot, dn + 1)) + " / " + std::to_string(tot);
-    const float bw = 90, tw = gfx::textWidth(t, headText(), gfx::BOLD), w = 14 + tw + 12 + bw + 14, h = 34;
-    const float bx = roundf(cx + gridW - barW() - 18 - w), by = roundf(cy + listH - 10 - h);
-    gfx::rect(bx, by, w, h, col(C_PANEL, 0.96f), 8, 1, col(C_LINE));
-    textMid(t, bx + 14, by, h, headText(), col(C_ACCENT), gfx::BOLD);
-    const float rx = bx + 14 + tw + 12, ry = roundf(by + h / 2 - 3);
-    gfx::rect(rx, ry, bw, 6, col(C_LINE), 3);
-    if (tot > 0) gfx::rect(rx, ry, std::max(6.0f, bw * dn / tot), 6, col(C_ACCENT), 3);
-  }
-  if (detailsPanel) drawArtPanel(cx + gridW + 16, cy, ART_W, listH, selected < (int)roms.size() ? &roms[selected] : nullptr);
-  cy += listH + 12;
-  // Footer: button legends, right-aligned, each one place and one size
-  const bool hasGame = selected < (int)roms.size();
-  const vector<Legend> legends = {
-      {"{A}", "Play", [] { if (selected < (int)roms.size()) pressFooter(0); }, false},
-      {"-", "Favourite", [] { if (selected < (int)roms.size()) pressFooter(1); }, false},
-      {"+", "Search", [] { pressFooter(2); }, false},
-      {"{Y}", "Refresh", [] { pressFooter(4); }, false},
-      {"{X}", "Settings", [] { pressFooter(3); }, false},
-      {"LS", "Sort", [] { pressFooter(7); }, false},
-      {"RS", "View", [] { pressFooter(9); }, false},
-      {"{B}", exitArmed ? "Confirm exit" : "Exit", [] { pressFooter(5); }, exitArmed != 0}};
-  // Each legend is as wide as its longest label (a label change never moves anything); the same
-  // space before, between and after them, so the row is evenly spaced and centred on the game list.
-  float sumW = 0; for (float w : fw) sumW += w;
-  const float g = std::max(4.0f + thickPad(), (listInnerW - sumW) / (legends.size() + 1));
-  const float ly = roundf(cy + (footH - btnH()) / 2 + 2);
-  float lx0 = cx + g;
-  for (size_t i = 0; i < legends.size(); i++) {
-    const Legend& L = legends[i];
-    const bool dim = (i == 0 || i == 1) && !hasGame;
-    const float bw = fw[i], lx = roundf(lx0);
-    lx0 += bw + g;
-    const bool focus = focusArea == "buttons" && btnIndex == (int)i, flash = (footFlash == FOOT_IDS[i] && nowMs() < footFlashUntil) || touchHolding(lx - g / 2, ly - 4, bw + g, btnH() + 8);
-    gfx::rect(lx, ly, bw, btnH(), flash ? col(C_ACCENT) : focus || L.lit ? col(C_SEL) : col(C_BG), BTN_RADIUS, focus ? 2 : 1,
-              col(flash || focus || L.lit ? C_ACCENT : C_LINE));
-    const string label = gfx::ellipsize(L.label, bw - 30 - 10 - 16 - 2 * thickPad(), BTN_TEXT);  // (fits: the buttons shrink to fit the row)
-    const float kw = 30, kx = lx + (bw - (kw + 10 + gfx::textWidth(label, BTN_TEXT))) / 2, ky = ly + (btnH() - kw) / 2;
-    const string k = L.key;
-    // the theme's colour for this face button (Retro Colour), if it has one
-    const int fi = k == "{A}" ? 0 : k == "{B}" ? 1 : k == "{X}" ? 2 : k == "{Y}" ? 3 : -1;
-    const gfx::Color keyInk = keyInkOf(fi);
-    const Color keyFill = keyFillOf(fi, dim);
-    if (k[0] == '{' && singleJoyConConnected) {
-      gfx::rect(kx, ky, kw, kw, keyFill, kw / 2);
-      drawFaceGlyph(glyphToken(k, 0), kx + (kw - glyphWidth(20)) / 2, ky + (kw - 20 * 1.25f) / 2, 20, keyInk);
-    } else {  // the circle and its letter as one: the letter exactly in the middle
-      const string t = k[0] == '{' ? string(1, k[1]) : k;
-      gfx::badge(t, kx, ky, kw, kw, kw / 2, keyFill, t.size() > 1 ? 13 : 18, keyInk, gfx::BOLD);
-    }
-    textMid(label, kx + kw + 10, ly, btnH(), BTN_TEXT, flash ? col(C_PANEL) : col(dim ? C_DIM : L.lit ? C_ACCENT : C_TEXT));
-    addHit(lx - g / 2, ly - 4, bw + g, btnH() + 8, L.tap);
-  }
-}
-
+#include "widgets.inc"  // (shared: sw2ui/source)
+#include "artpanel.inc"  // (shared: sw2ui/source)
+#include "browser.inc"  // (shared: sw2ui/source)
 #define SET_ROW_H ROW_H  // as the game list's rows
 static void drawFolderPicker() {
   const float winW = 960, padX = 20, padY = 18, rowH = touchControls ? 72 : 34;
@@ -2715,66 +1675,14 @@ static void drawRemap() {
     textMid(OPTS[i], bx + (bw - tw) / 2, cy, btnH(), BTN_TEXT, col(done ? C_TEXT : C_DIM));
   }
 }
-static void drawSettings() {
-  // As wide as its tabs need (with their L / R caps), at least 640.
-  const float padX = 20, padY = 18, winW = std::max(640.0f, equalTabsWidth(SETTINGS_CATS) + BACK_GAP + BACK_W + 2 * (SHOULDER_W + SHOULDER_GAP) + 2 * padX + 16), innerW = winW - 2 * padX;
-  int n = (int)SETTINGS_ITEMS.size(), total = n + 1;
-  // One size for every category (the largest, advanced shown); more rows than fit the screen scroll.
-  int vis = std::max(5, std::min(std::max(total, settingsFixedRows()), (int)((gfx::UI_H * 0.94 - 36 - 50 - 14 - tabRowH() - 10) / SET_ROW_H)));
-  if (!touchScrolled) {
-    if (settingsIndex >= 0 && settingsIndex < settingsTop) settingsTop = settingsIndex;
-    if (settingsIndex < 0) settingsTop = 0;
-    if (settingsIndex >= settingsTop + vis) settingsTop = settingsIndex - vis + 1;
-  }
-  settingsTop = std::max(0, std::min(std::max(0, total - vis), settingsTop));
-  float listW = innerW - 16, listH = vis * SET_ROW_H + 12;  // (scrollbar gutter always kept)
-  float winH = padY * 2 + 34 + 12 + tabRowH() + 10 + listH;
-  float x = (gfx::UI_W - winW) / 2, y = roundf((gfx::UI_H - winH) / 2);
-  gfx::rect(x, y, winW, winH, col(C_PANEL), 14, 1, col(C_LINE));
-  float cx = x + padX, cy = y + padY;
-  addHit(0, 0, gfx::UI_W, gfx::UI_H, [] { touchPress |= B_B; });  // outside the window: back to the game list
-  addHit(x, y, winW, winH, [] {});
-  panelHeader(cx, cy, "Settings", "for all games");
-
-  cy += 34 + 12;
-  drawTabBar(cx + SHOULDER_W + SHOULDER_GAP, cy, SETTINGS_CATS, settingsCat, settingsIndex < 0 && !settingsOnBack ? settingsCat : -1,
-             [](int i) { if (i != settingsCat) { settingsCat = i; resetArmed = false; rebuildSettings(); settingsTop = 0; } settingsIndex = -1; settingsOnBack = false; }, false,
-             tabRowTabsW(listW));
-  drawTabBack(cx, listW - SHOULDER_GAP - SHOULDER_W, cy, settingsIndex < 0 && settingsOnBack, [] { touchPress |= B_B; });
-  drawRowShoulders(cx, listW, cy, [](int d) { settingsStep(d); });
-  cy += tabRowH() + 10;
-  gfx::rect(cx, cy, listW, listH, col(C_BG), 10, 1, col(C_LINE));
-  addHit(cx, cy, listW, listH, nullptr, [total, vis](int rows) { settingsTop = std::max(0, std::min(std::max(0, total - vis), settingsTop + rows)); touchScrolled = true; });
-  for (int k = 0; k < vis; k++) {
-    int i = settingsTop + k;
-    if (i >= total) break;
-    bool active = i == settingsIndex || touchHolding(cx + 6, cy + 6 + k * SET_ROW_H, listW - 12, SET_ROW_H);
-    float rx = cx + 6, ry = cy + 6 + k * SET_ROW_H, rw = listW - 12;
-    if (active) { gfx::rect(rx, ry, rw, SET_ROW_H, col(C_SEL), 6); gfx::rect(rx, ry, 4, SET_ROW_H, col(C_ACCENT), 2); }
-    // tap: select, then act (A); on a value, its left half goes back, its right half forward
-    addHit(rx, ry, rw, SET_ROW_H, [i] { if (settingsIndex == i) touchPress |= B_A; else settingsIndex = i; });
-    if (i < n) {
-      vector<string> ch = SETTINGS_ITEMS[i].choices();
-      if (!SETTINGS_ITEMS[i].set) {  // information only (Version)
-        const string& v = ch[0];
-        textMid(SETTINGS_ITEMS[i].label, rx + 16, ry, SET_ROW_H, rowText(), col(C_TEXT));
-        textMid(v, rx + rw - 12 - gfx::textWidth(v, rowText()), ry, SET_ROW_H, rowText(), col(C_DIM));
-        continue;
-      }
-      // the value at most 45% of the row (a long one, e.g. a download's progress and title, ends in "..."),
-      // the label in what is left, so the two never overlap
-      string val = ch[SETTINGS_ITEMS[i].get()];
-      if (val.find('{') == string::npos) val = gfx::ellipsize(val, rw * 0.45f - 40, rowText());
-      const float vw = valueBox(val, rx + rw - 12, ry, SET_ROW_H, rowText(), active);
-      textMid(gfx::ellipsize(SETTINGS_ITEMS[i].label, rw - 12 - vw - 16 - 24, rowText()), rx + 16, ry, SET_ROW_H, rowText(), col(C_TEXT));
-      if (ch.size() > 1) {
-        addHit(rx + rw - 12 - vw - 10, ry, vw + 22, SET_ROW_H, [i] { settingsIndex = i; touchPress |= B_RIGHT; });  // a tap: the next choice (a cycle)
-      }
-    } else textMid("Back", rx + 16, ry, SET_ROW_H, rowText(), col(C_TEXT));
-  }
-  scrollbar(cx + listW + 8 - (barW() - 8) / 2, cy, listH, total, vis, settingsTop, &settingsTop);
+#include "settingsdraw.inc"  // (shared: sw2ui/source)
+#include "credits.inc"  // (shared: sw2ui/source)
+// A game's save-state files (without ".state"), for the question when it is opened.
+static string stateBaseFor(const Rom& rom) {
+  const CoreApi* c = coreSel == 1 ? &NESTOPIA_CORE : &QUICKNES_CORE;  // (the core startGame will use: its own state files)
+  return string(DATA_DIR) + "/" + sanitize(rom.name) + c->stateTag;
 }
-
+#include "savestates.inc"  // (shared: sw2ui/source)
 static void drawStatsBar() {
   if (statsLevel <= 0 || !running) return;
   string t = statsText.empty() ? " " : statsText;
@@ -2886,41 +1794,7 @@ static void drawCodeEditor() {
   gfx::text(help, x + (w - gfx::textWidth(help, 16)) / 2, cy + 16 * LH, 16, col(C_DIM));
 }
 
-static void drawMessage() {
-  gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.75f});
-  vector<string> lines = wrap(messageText, 700, 22);
-  const float lh = 22 * 1.45f, w = 760, foot = messageAsk ? 64 : 18 * LH;
-  const float h = 30 * 2 + lines.size() * lh + 18 + foot;
-  float x = (gfx::UI_W - w) / 2, y = roundf((gfx::UI_H - h) / 2);
-  gfx::rect(x, y, w, h, col(C_PANEL), 14, 1, col(C_LINE));
-  float cy = y + 30;
-  for (auto& l : lines) { textMid(l, x + 30, cy, lh, 22, col(C_TEXT)); cy += lh; }
-  if (!messageAsk) {
-    glyphText("Press {A} or {B} to continue", x + 30, cy + 18 - 2, 18, col(C_DIM));
-    addHit(0, 0, gfx::UI_W, gfx::UI_H, [] { touchPress |= B_A; });
-    return;
-  }
-  // a question: two buttons, A the first, B the second
-  const float bh = 48, bw = 220, by = cy + 18;
-  const struct { const string* label; const char* key; float bx; u64 button; } bs[2] = {{&messageYesLabel, "{A}", x + w - 30 - 2 * bw - 16, B_A}, {&messageNoLabel, "{B}", x + w - 30 - bw, B_B}};
-  for (auto& b : bs) {
-    const bool held = touchHolding(b.bx, by, bw, bh);
-    gfx::rect(b.bx, by, bw, bh, held ? col(C_ACCENT) : col(b.button == B_A ? C_SEL : C_BG), BTN_RADIUS, 1, col(b.button == B_A ? C_ACCENT : C_LINE));
-    const string t = string(b.key) + " " + *b.label;
-    glyphText(t, b.bx + (bw - glyphTextWidth(t, 20)) / 2, by + (bh - 20 * 1.25f) / 2, 20, col(C_TEXT));
-    const u64 btn = b.button;
-    addHit(b.bx, by, bw, bh, [btn] { touchPress |= btn; });
-  }
-}
-
-static void drawToast() {
-  if (!toastUntil) return;
-  float w = glyphTextWidth(toastText, 20) + 36, h = 20 * LH + 20;
-  float x = roundf((gfx::UI_W - w) / 2), y = gfx::UI_H - 28 - h;
-  gfx::rect(x, y, w, h, col(C_PANEL, 0.96f), 8, 1, col(C_LINE));
-  textMid(toastText, x + 18, y, h, 20, col(C_TEXT));
-}
-
+#include "overlays.inc"  // (shared: sw2ui/source)
 /* ---------------- Main loop ---------------- */
 
 // One real (shown) NES frame with input p/p2, run-ahead applied: the real frame
@@ -3085,46 +1959,7 @@ static void updateStats(double t) {
 // points, the interface in UI_W x UI_H.
 static std::function<void(int)> flingDrag;  // a swipe's scroll going on after the finger lifted
 static float flingV = 0, flingAcc = 0;
-static void stopFling() { flingDrag = nullptr; flingV = 0; flingAcc = 0; gridFlingV = 0; }
-static void touchUpdate() {
-  static bool down = false, dragging = false;
-  static float dragV = 0;  // the finger's speed (UI units a frame, smoothed)
-  static float sx = 0, sy = 0, lx = 0, ly = 0, acc = 0;
-  static int dragHit = -1;
-  HidTouchScreenState st{};
-  const bool now = hidGetTouchScreenStates(&st, 1) && st.count > 0;
-  const float x = now ? st.touches[0].x * (float)gfx::UI_W / 1280.0f : lx, y = now ? st.touches[0].y * (float)gfx::UI_H / 720.0f : ly;
-  // the topmost hit under a point that taps (or drags)
-  auto hitAt = [](float px, float py, bool drag) { for (int i = (int)hits.size() - 1; i >= 0; i--) { const Hit& h = hits[i]; if ((drag ? (bool)h.drag || (bool)h.move : (bool)h.tap) && px >= h.x && px < h.x + h.w && py >= h.y && py < h.y + h.h) return i; } return -1; };
-  touchIsDown = now; touchX = x; touchY = y;
-  if (now && !down) { touchStartX = x; touchStartY = y; }
-  touchDragging = dragging || (now && down && (fabsf(x - sx) >= 20 || fabsf(y - sy) >= 20));
-  if (now && !down && debugLog) record("touch: down at panel %u, %u (UI %.0f, %.0f)", st.touches[0].x, st.touches[0].y, x, y);
-  if (now && !down) { down = true; dragging = false; sx = lx = x; sy = ly = y; acc = 0; dragV = 0; stopFling(); dragHit = hitAt(x, y, true); }
-  else if (now) {
-    if (!dragging && dragHit >= 0 && dragHit < (int)hits.size() && hits[dragHit].move && (fabsf(x - sx) > 8 || fabsf(y - sy) > 8)) dragging = true;
-    else if (!dragging && dragHit >= 0 && fabsf(y - sy) > 20) dragging = true;
-    if (dragging && dragHit >= 0 && dragHit < (int)hits.size() && hits[dragHit].move) hits[dragHit].move(x - lx, y - ly);
-    else if (dragging && dragHit >= 0 && dragHit < (int)hits.size()) {
-      acc += y - ly;
-      dragV = dragV * 0.5f + (y - ly) * 0.5f;
-      const int rows = (int)(acc / ROW_H);
-      if (rows) { acc -= rows * ROW_H; hits[dragHit].drag(-rows); }
-    }
-    lx = x; ly = y;
-  } else if (down) {
-    down = false;
-    if (!dragging && fabsf(lx - sx) < 20 && fabsf(ly - sy) < 20) { const int i = hitAt(lx, ly, false); if (i >= 0) { tapThisFrame = true; auto f = hits[i].tap; f(); } }
-    // a quick swipe of a list or the grid: it goes on, slowing (as on a phone)
-    if (dragging && dragHit >= 0 && dragHit < (int)hits.size() && hits[dragHit].drag && fabsf(dragV) > 3) { flingDrag = hits[dragHit].drag; flingV = dragV * 1.5f; flingAcc = 0; }
-  } else if (flingDrag) {
-    flingAcc += flingV;
-    const int rows = (int)(flingAcc / ROW_H);
-    if (rows) { flingAcc -= rows * ROW_H; flingDrag(-rows); }
-    flingV *= 0.965f;
-    if (fabsf(flingV) < 0.6f) stopFling();
-  }
-}
+#include "touch.inc"  // (shared: sw2ui/source)
 static void handleUi(u64 bits) {
   Nav ev = navEvents(bits);
   if (ev.up || ev.down || (ev.pressed & (B_A | B_B | B_LEFT | B_RIGHT | B_L | B_R))) touchScrolled = false;
@@ -3142,7 +1977,7 @@ static void handleUi(u64 bits) {
       const int i = footPending; footPending = -1;
       const bool game = selected < (int)roms.size();
       switch (i) {
-        case 0: if (game) startGame(roms[selected]); break;
+        case 0: if (game) playGame(roms[selected]); break;  // (asks first if it has save states)
         case 1: if (game) toggleFavourite(roms[selected].name); break;
         case 2: openSearch(); if (focusArea == "list" && roms.empty()) focusArea = "tabs"; break;
         case 3: mode = "settings"; settingsIndex = 0; settingsTop = 0; break;
@@ -3294,6 +2129,10 @@ static void handleUi(u64 bits) {
       else if (remapPick == 1) openRemap(remapWho, remapForGame);
       else mode = remapForGame ? "menu" : "settings";
     } else if (pressed & B_B) mode = remapForGame ? "menu" : "settings";
+  } else if (mode == "continue") {
+    continueInput(ev.up, ev.down, pressed);
+  } else if (mode == "credits") {
+    creditsInput(ev.up, ev.down, pressed);
   } else if (mode == "settings") {
     {  // L / R (or ZL / ZR): the next / previous category
       int step = ((pressed & (B_R | HidNpadButton_ZR)) ? 1 : 0) - ((pressed & (B_L | HidNpadButton_ZL)) ? 1 : 0);
@@ -3503,10 +2342,12 @@ int main(int argc, char** argv) {
       if (mode == "remap") { if (dimInMenu) gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.6f}); drawRemap(); }
       if (mode == "ggedit") drawCodeEditor();
     } else if (mode == "settings") drawSettings();
+    else if (mode == "credits") drawCredits();
     else if (mode == "remap") drawRemap();
     else if (mode == "folders") drawFolderPicker();
     else drawBrowser();
     if (mode == "message") drawMessage();
+    if (mode == "continue") drawContinue();
     if (running && mode == "running" && (rewinding || fastForward)) {
       string tag = rewinding ? (rewindCount ? "<< Rewind" : "<< Rewind (start)") : ">> " + FF_SPEEDS[ffSpeed];
       float w = gfx::textWidth(tag, 22, gfx::BOLD) + 28;

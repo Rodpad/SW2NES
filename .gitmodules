@@ -1,0 +1,3 @@
+[submodule "sw2ui"]
+	path = sw2ui
+	url = https://github.com/Rodpad/SW2UI.git

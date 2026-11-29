@@ -102,6 +102,10 @@ tabs and SR pages down. Everything can also be tapped; drag to scroll, flick to 
 
 ## Building
 
+The menu, graphics and box art code is shared with the other SW2 emulators in
+[SW2UI](https://github.com/Rodpad/SW2UI), included as the `sw2ui/` submodule: clone with
+`git clone --recursive`, or run `git submodule update --init` in an existing clone.
+
 Requirements: [devkitPro pacman](https://devkitpro.org/wiki/devkitPro_pacman) with
 `switch-dev`, `switch-freetype`, `switch-zlib`, `switch-curl` and `switch-mbedtls`, and the Switch 2 devkit
 (`sh install.sh` from ounce-devkit).
