@@ -10,8 +10,7 @@ every mapper; the default) and **QuickNES** (fast and light).
 
 No game ROMs are included or provided.
 
-> SW2NES started as an app for the CivHomebrew launcher. That version (1.1.1)
-> is no longer maintained; its source is kept in `legacy/civhomebrew/`.
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/0bc7fbd4-23c2-4ef6-be60-c64c07c2d381" />
 
 ## Installing
 
