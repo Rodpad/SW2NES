@@ -276,7 +276,7 @@ static bool autoLoadState = false, pauseInMenu = false, dimInMenu = false;
 // finished on the GPU (the driver default let frames queue up: 100+ ms lag).
 static const int frameQueue = 1;
 static vector<string> recentGames, favourites, playHistory;
-static string searchQuery;  // game list filter (+ / Search), not saved
+static string searchQuery;  // game list filter (X / Search), not saved
 static Json lastPlayedDates = Json::object();
 
 enum RomSort { DefaultOrder, NameAsc, NameDesc, PlayedAsc, PlayedDesc, AddedAsc, AddedDesc };
@@ -315,7 +315,7 @@ static int stateSlot = 1, turbo = 0, paletteApplied = -1;
 static double toastUntil = 0, hintUntil = 0;
 static string toastText, messageText;
 static std::function<void()> messageThen;
-static std::function<void()> messageNo;  // a question (showQuestion): B or its second button
+static std::function<void()> messageNo;  // a question: its second choice, or Back
 static bool messageAsk = false;
 static string messageYesLabel, messageNoLabel;
 static int settingsIndex = 0, settingsTop = 0;
@@ -944,7 +944,9 @@ static string slotsPath() { return running->base + C->stateTag + ".slots.json"; 
 static double slotTime(int n) { const Json* t = running ? running->slots.get(std::to_string(n)) : nullptr; return t && t->isNum() ? t->n : 0; }
 static string slotLabel(int n) {
   double t = slotTime(n);
-  if (!t) return std::to_string(n) + "  (empty)";
+  if (!exists(statePath(n))) return std::to_string(n) + "  (empty)";
+  if (!t) { struct stat st; if (stat(statePath(n).c_str(), &st) == 0) t = (double)st.st_mtime * 1000; }
+  if (!t) return std::to_string(n) + "  (date unknown)";
   time_t s = (time_t)(t / 1000), nowT = time(nullptr);
   struct tm d = *localtime(&s), today = *localtime(&nowT);
   char buf[40];
@@ -1356,13 +1358,24 @@ static const int PROFILE_PLAYERS = 2, PROFILE_BUTTONS = NPAD;
 #include "profiles.inc"  // shared controller profiles
 #include "menuorder.inc"
 
+static void openStateSlots(bool saving);
+static void resetGameSettings() {
+  showQuestion("Reset this game's settings and button mappings to the defaults?\n\nSave states and memory card saves will be untouched.", "Reset", "Cancel", [] {
+    if (!running) { mode = "browser"; return; }
+    const string file = running->base + ".settings.json";
+    if (exists(file) && remove(file.c_str()) != 0) { mode = "menu"; showToast("Could not reset game settings"); return; }
+    if (running->perGame) { running->perGame = false; setGameValues(running->globalVals); }
+    gamePadMaps.erase(running->name);
+    pictureChanged(); saveSettings(); mode = "menu"; openMenu();
+    showToast("Game settings reset", 2500);
+  }, [] { mode = "menu"; });
+}
 static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   vector<MenuItem> items = {
       act("Resume", [] { closeMenu(); }),
-      act("Save state", [] { saveState(); closeMenu(); }),
-      act("Load state", [] { closeMenu(); loadState(false, stateSlot); }),
-      opt("Slot", [] { vector<string> a; for (int n = 1; n <= SLOT_COUNT; n++) a.push_back(slotLabel(n)); return a; },
-          [] { return stateSlot - 1; }, [](int v) { stateSlot = v + 1; }),
+      act("Reset game settings", [] { resetGameSettings(); }),
+      act("Save state", [] { openStateSlots(true); }),
+      act("Load state", [] { openStateSlots(false); }),
       act("Reset", [] { C->reset(0); closeMenu(); showToast("Reset"); }),
       act("Quit game", [] { quitGame(); }),
       opt("Run-ahead", [] { return RUN_AHEADS; }, [] { return runAhead; }, [](int v) { runAhead = v; }, saveSettings),
@@ -1394,7 +1407,6 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
       act("Pair controllers", [] { pairControllers(); }),
       act("Player 1 buttons", [] { openRemap(0, true); }),
       act("Player 2 buttons", [] { openRemap(1, true); }),
-      act("Use Settings buttons", [] { if (gamePadMaps.erase(running->name)) { saveSettings(); showToast("This game uses the Settings buttons again", 2500); openMenu(); } }),
       act("Reset buttons to standard", [] {  // a second A within 4 s confirms
         static double armedUntil = 0;
         if (nowMs() > armedUntil) { armedUntil = nowMs() + 4000; showToast("Press {A} again to put both players' buttons back to standard", 4000); return; }
@@ -1412,10 +1424,9 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   static const vector<string> EMU = {"Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Stats"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness",
                                      "Vignette", "Vignette size", "Settings for", "Palette"};
-  static const vector<string> CTL = {"Controller profile", "Save controller profile", "Apply controller profile", "Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Use Settings buttons", "Reset buttons to standard"};
+  static const vector<string> CTL = {"Controller profile", "Save controller profile", "Apply controller profile", "Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset buttons to standard"};
   auto catOf = [](const string& l) { return contains(EMU, l) ? 1 : contains(PIC, l) ? 2 : contains(CTL, l) ? 3 : 0; };
-  const bool ownLayout = running && gamePadMaps.count(running->name);
-  for (auto& m : items) if ((m.label != "Use Settings buttons" || ownLayout) && (adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
+  for (auto& m : items) if ((adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
   orderMenuItems(kept, menuPriority(cat, false));
   return kept;
 }
@@ -2089,13 +2100,13 @@ static void handleUi(u64 bits) {
       const u64 again = B_B | (focusArea == "buttons" && btnIndex == FOOT_EXIT ? (u64)B_A : 0);
       if (exitArmed && (t > exitArmed || (pressed & ~again) || ev.up || ev.down)) exitArmed = 0;
     }
-    // The footer buttons' own shortcuts: - Favourite, + Search, Y Settings, X Refresh, B Exit
+    // The footer buttons' own shortcuts: - Favourite, X Search, Y Refresh, + Settings, B Exit
     // (A plays the highlighted game from the list, or presses the footer button the cursor is on).
     const bool game = selected < (int)roms.size();
     if (pressed & B_MINUS) { if (game) pressFooter(1); return; }
-    if (pressed & B_PLUS) { pressFooter(2); return; }
+    if (pressed & B_PLUS) { pressFooter(3); return; }
     if (pressed & B_Y) { pressFooter(4); return; }  // Refresh
-    if (pressed & B_X) { pressFooter(3); return; }  // Settings
+    if (pressed & B_X) { pressFooter(2); return; }  // Search
     if (pressed & B_B) { pressFooter(5); return; }
     if (focusArea == "list" && roms.empty()) focusArea = "tabs";
     if (focusArea != "list" && focusArea != "buttons") focusArea = "tabs";
@@ -2190,6 +2201,8 @@ static void handleUi(u64 bits) {
       else if (remapPick == 1) openRemap(remapWho, remapForGame);
       else mode = remapForGame ? "menu" : "settings";
     } else if (pressed & B_B) mode = remapForGame ? "menu" : "settings";
+  } else if (mode == "stateslots") {
+    stateSlotsInput(ev.up, ev.down, pressed);
   } else if (mode == "continue") {
     continueInput(ev.up, ev.down, pressed);
   } else if (mode == "credits") {
@@ -2276,9 +2289,13 @@ static void handleUi(u64 bits) {
   } else if (mode == "ggedit") {
     handleCodeEditor(ev);
   } else if (mode == "message") {
+    if (messageAsk) {
+      if (pressed & B_LEFT) messageChoice = 0;
+      if (pressed & B_RIGHT) messageChoice = 1;
+    }
     if (pressed & (B_A | B_B)) {
       mode = "browser";
-      auto then = (messageAsk && (pressed & B_B) && !(pressed & B_A)) ? messageNo : messageThen;  // a question: B is its second answer
+      auto then = messageAsk && ((pressed & B_B) || messageChoice == 1) ? messageNo : messageThen;
       messageThen = nullptr; messageNo = nullptr; messageAsk = false;
       if (then) then();
     }
@@ -2355,7 +2372,7 @@ int main(int argc, char** argv) {
     double tb = nowMs();
     loopGapMs = loopStartPrev ? tb - loopStartPrev : 16.69;  // time since the previous refresh
     loopStartPrev = tb;
-    bool gameView = running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap");
+    bool gameView = running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots");
     gfx::beginFrame(gameView ? gfx::Color{0, 0, 0, 1} : col(C_BG));
     double tc = nowMs();
     // 120 Hz / VRR: present once per NES frame (60.0988 Hz) on a clock, so a
@@ -2396,8 +2413,8 @@ int main(int argc, char** argv) {
     }
     if (toastUntil && t > toastUntil) toastUntil = 0;
     if (hintUntil && t > hintUntil) hintUntil = 0;
-    if (gameView != (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap"))) gfx::beginFrame(running ? gfx::Color{0, 0, 0, 1} : col(C_BG));
-    if (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap")) {
+    if (gameView != (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots"))) gfx::beginFrame(running ? gfx::Color{0, 0, 0, 1} : col(C_BG));
+    if (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots")) {
       drawGame(mode != "running");
       if (mode == "menu") drawMenu();
       if (mode == "remap") { if (dimInMenu) gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.6f}); drawRemap(); }
@@ -2409,6 +2426,7 @@ int main(int argc, char** argv) {
     else drawBrowser();
     if (mode == "message") drawMessage();
     if (mode == "continue") drawContinue();
+    if (mode == "stateslots") drawStateSlots();
     if (running && mode == "running" && (rewinding || fastForward)) {
       string tag = rewinding ? (rewindCount ? "<< Rewind" : "<< Rewind (start)") : ">> " + FF_SPEEDS[ffSpeed];
       float w = gfx::textWidth(tag, 22, gfx::BOLD) + 28;
