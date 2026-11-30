@@ -952,10 +952,13 @@ static string slotLabel(int n) {
   else snprintf(buf, sizeof buf, "%02d/%02d %02d:%02d", d.tm_mday, d.tm_mon + 1, d.tm_hour, d.tm_min);
   return std::to_string(n) + "  " + buf;
 }
+static string pendingStatePreview;
 static void saveState() {
   long len = C->state_save();
   if (!len) { showToast("State save failed: Emulator could not create a save state."); return; }
   if (!writeFile(statePath(stateSlot), C->state_buffer(len), len)) { showToast("State save failed"); return; }
+  pendingStatePreview = statePath(stateSlot) + ".png";
+  remove(pendingStatePreview.c_str());  // An old image must never describe the new state.
   running->slots.set(std::to_string(stateSlot), Json::number((double)time(nullptr) * 1000));
   writeText(slotsPath(), running->slots.dump());
   showToast("Saved to slot " + std::to_string(stateSlot));
@@ -1349,6 +1352,10 @@ static void openCheatsMenu() {
 static void openRemap(int player, bool forGame);
 static void pairControllers();
 // The main in-game menu's rows for one category (adv: with the advanced ones).
+static const int PROFILE_PLAYERS = 2, PROFILE_BUTTONS = NPAD;
+#include "profiles.inc"  // shared controller profiles
+#include "menuorder.inc"
+
 static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   vector<MenuItem> items = {
       act("Resume", [] { closeMenu(); }),
@@ -1381,6 +1388,9 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
       opt("Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }, saveSettings),
       opt("Fast-forward speed", [] { return FF_SPEEDS; }, [] { return ffSpeed; }, [](int v) { ffSpeed = v; }, saveSettings),
       opt("Turbo speed", [] { return TURBO_RATES; }, [] { return turboRate; }, [](int v) { turboRate = v; }, saveSettings),
+      opt("Controller profile", [] { return controllerProfileNames(); }, [] { return controllerProfile; }, [](int v) { controllerProfile = v; profileDeleteArmed = false; }),
+      act("Save controller profile", [] { saveControllerProfile(true); openMenu(); }),
+      act("Apply controller profile", [] { applyControllerProfile(true); }),
       act("Pair controllers", [] { pairControllers(); }),
       act("Player 1 buttons", [] { openRemap(0, true); }),
       act("Player 2 buttons", [] { openRemap(1, true); }),
@@ -1402,10 +1412,11 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   static const vector<string> EMU = {"Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Stats"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness",
                                      "Vignette", "Vignette size", "Settings for", "Palette"};
-  static const vector<string> CTL = {"Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Use Settings buttons", "Reset buttons to standard"};
+  static const vector<string> CTL = {"Controller profile", "Save controller profile", "Apply controller profile", "Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Use Settings buttons", "Reset buttons to standard"};
   auto catOf = [](const string& l) { return contains(EMU, l) ? 1 : contains(PIC, l) ? 2 : contains(CTL, l) ? 3 : 0; };
   const bool ownLayout = running && gamePadMaps.count(running->name);
   for (auto& m : items) if ((m.label != "Use Settings buttons" || ownLayout) && (adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
+  orderMenuItems(kept, menuPriority(cat, false));
   return kept;
 }
 static int menuFixedRows() {
@@ -1531,6 +1542,10 @@ static vector<SettingItem> settingsItems() {
        [](int) { if (settingsByA && !boxart::status().running) startBoxArt(true); }},
       {"On-screen Menu button", [] { return MENU_BUTTON_MODES; }, [] { return menuButtonMode; }, [](int v) { menuButtonMode = v; }},
       {"UI size", [] { return vector<string>{"Compact", "Normal"}; }, [] { return touchControls ? 1 : 0; }, [](int v) { touchControls = v != 0; ROW_H = touchControls ? 72 : 40; }},
+      {"Controller profile", [] { return controllerProfileNames(); }, [] { return controllerProfile; }, [](int v) { controllerProfile = v; profileDeleteArmed = false; }},
+      {"Save controller profile", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) saveControllerProfile(false); }},
+      {"Apply controller profile", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) applyControllerProfile(false); }},
+      {"Delete controller profile", [] { return vector<string>{profileDeleteArmed ? "Press {A} again to delete" : "Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) deleteControllerProfile(); }},
       {"Pair controllers", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) pairControllers(); }},
       {"Player 1 buttons", [] { return vector<string>{padMapIsDefault(0) ? "Standard - {A} to remap" : "Custom - {A} to remap"}; }, [] { return 0; }, [](int) { if (settingsByA) openRemap(0, false); }},
       {"Player 2 buttons", [] { return vector<string>{padMapIsDefault(1) ? "Standard - {A} to remap" : "Custom - {A} to remap"}; }, [] { return 0; }, [](int) { if (settingsByA) openRemap(1, false); }},
@@ -1576,7 +1591,7 @@ static int settingsCat = 0;  // settingsIndex -1: the cursor is on the category 
 static int settingsCatOf(const string& label) {
   static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Auto-load save state"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Display", "Frame delay (60 Hz)", "Palette"};
-  static const vector<string> SND = {"Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
+  static const vector<string> SND = {"Controller profile", "Save controller profile", "Apply controller profile", "Delete controller profile", "Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
   return contains(EMU, label) ? 0 : contains(PIC, label) ? 1 : contains(SND, label) ? 2 : 3;  // the rest: App
 }
 static vector<SettingItem> settingsFor(int cat, bool adv) {
@@ -1592,6 +1607,7 @@ static vector<SettingItem> settingsFor(int cat, bool adv) {
                      [](int v) { if (resetArmed) { resetArmed = false; resetAllSettings(); gfx::setHighRefresh(displayMode == 1); rebuildSettings(); settingsIndex = 0; settingsTop = 0; showToast("All settings reset to defaults"); } else resetArmed = true; }});
   if (cat == 3) items.push_back({"Licences & credits", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) openCredits(); }});
   if (cat == 3) items.push_back({"Version", [] { return vector<string>{"v" APP_VERSION}; }, [] { return 0; }, nullptr});  // shown, not changeable
+  orderMenuItems(items, menuPriority(cat, true));
   return items;
 }
 static void rebuildSettings();
@@ -1714,6 +1730,15 @@ static void drawStatsBar() {
 
 static void openMenu();
 static void drawGame(bool dim) {
+  if (running && !pendingStatePreview.empty() && mode == "running") {
+    gfx::pictureDrawClean(picture, picX, picY, picW, picH, picCX, picCY, picCW, picCH);
+    const string temporary = pendingStatePreview + ".new";
+    if (gfx::screenshotThumbnail(temporary.c_str())) {
+      if (rename(temporary.c_str(), pendingStatePreview.c_str()) != 0) remove(temporary.c_str());
+    } else remove(temporary.c_str());
+    pendingStatePreview.clear();
+    gfx::beginFrame(gfx::Color{0, 0, 0, 1});
+  }
   if (running) gfx::pictureDraw(picture, picX, picY, picW, picH, picCX, picCY, picCW, picCH);
   drawStatsBar();
   if (hintUntil && !dim) {
@@ -2426,6 +2451,7 @@ int main(int argc, char** argv) {
   coverLoaderStop();  // the cover decoding thread ends too
   boxart::stop();  // a download in progress: cancelled, its thread ended before the program is (its game is redone next time)
   saveSettings();
+  clearStatePreview();
   gfx::imageDestroy(graphImage);
   gfx::pictureDestroy(picture);
   audio::shutdown();
