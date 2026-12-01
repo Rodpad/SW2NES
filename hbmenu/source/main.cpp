@@ -1360,8 +1360,6 @@ static void openCheatsMenu() {
 static void openRemap(int player, bool forGame);
 static void pairControllers();
 // The main in-game menu's rows for one category (adv: with the advanced ones).
-static const int PROFILE_PLAYERS = 2, PROFILE_BUTTONS = NPAD;
-#include "profiles.inc"  // shared controller profiles
 #include "menuorder.inc"
 
 static void openStateSlots(bool saving);
@@ -1407,9 +1405,6 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
       opt("Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }, saveSettings),
       opt("Fast-forward speed", [] { return FF_SPEEDS; }, [] { return ffSpeed; }, [](int v) { ffSpeed = v; }, saveSettings),
       opt("Turbo speed", [] { return TURBO_RATES; }, [] { return turboRate; }, [](int v) { turboRate = v; }, saveSettings),
-      opt("Controller profile", [] { return controllerProfileNames(); }, [] { return controllerProfile; }, [](int v) { controllerProfile = v; profileDeleteArmed = false; }),
-      act("Save controller profile", [] { saveControllerProfile(true); openMenu(); }),
-      act("Apply controller profile", [] { applyControllerProfile(true); }),
       act("Pair controllers", [] { pairControllers(); }),
       act("Player 1 buttons", [] { openRemap(0, true); }),
       act("Player 2 buttons", [] { openRemap(1, true); }),
@@ -1430,7 +1425,7 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   static const vector<string> EMU = {"Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Stats"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness",
                                      "Vignette", "Vignette size", "Settings for", "Palette"};
-  static const vector<string> CTL = {"Controller profile", "Save controller profile", "Apply controller profile", "Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset buttons to standard"};
+  static const vector<string> CTL = {"Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset buttons to standard"};
   auto catOf = [](const string& l) { return contains(EMU, l) ? 1 : contains(PIC, l) ? 2 : contains(CTL, l) ? 3 : 0; };
   for (auto& m : items) if ((adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
   orderMenuItems(kept, menuPriority(cat, false));
@@ -1575,10 +1570,6 @@ static vector<SettingItem> settingsItems() {
       {"Check for updates", [] { return vector<string>{updateRowValue()}; }, [] { return 0; },
        [](int) { if (!settingsByA) return; if (updater::check((updater::Channel)effectiveUpdateChannel())) { updateScreen = true; mode = "updating"; } }},
       {"UI size", [] { return vector<string>{"Compact", "Normal"}; }, [] { return touchControls ? 1 : 0; }, [](int v) { touchControls = v != 0; ROW_H = touchControls ? 72 : 40; }},
-      {"Controller profile", [] { return controllerProfileNames(); }, [] { return controllerProfile; }, [](int v) { controllerProfile = v; profileDeleteArmed = false; }},
-      {"Save controller profile", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) saveControllerProfile(false); }},
-      {"Apply controller profile", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) applyControllerProfile(false); }},
-      {"Delete controller profile", [] { return vector<string>{profileDeleteArmed ? "Press {A} again to delete" : "Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) deleteControllerProfile(); }},
       {"Pair controllers", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) pairControllers(); }},
       {"Player 1 buttons", [] { return vector<string>{padMapIsDefault(0) ? "Standard - {A} to remap" : "Custom - {A} to remap"}; }, [] { return 0; }, [](int) { if (settingsByA) openRemap(0, false); }},
       {"Player 2 buttons", [] { return vector<string>{padMapIsDefault(1) ? "Standard - {A} to remap" : "Custom - {A} to remap"}; }, [] { return 0; }, [](int) { if (settingsByA) openRemap(1, false); }},
@@ -1624,7 +1615,7 @@ static int settingsCat = 0;  // settingsIndex -1: the cursor is on the category 
 static int settingsCatOf(const string& label) {
   static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Auto-load save state"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Display", "Frame delay (60 Hz)", "Palette"};
-  static const vector<string> SND = {"Controller profile", "Save controller profile", "Apply controller profile", "Delete controller profile", "Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
+  static const vector<string> SND = {"Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
   return contains(EMU, label) ? 0 : contains(PIC, label) ? 1 : contains(SND, label) ? 2 : 3;  // the rest: App
 }
 static vector<SettingItem> settingsFor(int cat, bool adv) {
