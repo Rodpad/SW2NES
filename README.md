@@ -58,6 +58,8 @@ app's file cannot be replaced.)
 - Game list with All / Favourites / Recent tabs, search, sorting (name, last played, date added),
   Last Played dates and time played; games are found in subfolders of the ROM folder too
 - Themes: Dark, Light, Black, Blue, Purple, Red, Green, Orange, Retro and Retro Colour
+- Updates from inside the app: Settings -> App -> Check for updates downloads the newest version from GitHub,
+  installs it and restarts. Updates: Stable (tested versions) or Preview (new features first)
 - Touch on every screen (tap, hold to highlight, drag to scroll), with an on-screen Menu button
   during play; UI size Normal (larger, easier to tap) or Compact
 - Button remapping screen per player (all games, or one game), including turbo and stick directions
