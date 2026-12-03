@@ -178,7 +178,7 @@ static int coreSel = 1;
 // Advanced options: hidden by default, leaving what a console's own emulator offers.
 static bool showAdvanced = false;  // default: hidden (also after Reset all settings)
 static const vector<string> ADVANCED_SETTINGS = {"Core", "Scale", "Overscan", "Signal", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size",
-    "Brightness boost", "Stats", "Debug logging", "Run-ahead", "Frame delay (60 Hz)", "Audio buffer", "Display", "Dim game in menu", "Audio filter", "Turbo speed"};
+    "Brightness boost", "Stats", "Debug logging", "Run-ahead", "Frame delay (60 Hz)", "Audio buffer", "Display", "In-game menu background", "Audio filter", "Turbo speed"};
 static const vector<string> ADVANCED_MENU = {"Run-ahead", "Stats", "Scale", "Overscan", "Signal", "Curvature", "Corner radius", "Corner softness", "Vignette",
     "Vignette size", "Brightness boost", "Settings for", "Save screenshot", "Cheats..."};
 static int cornerRadius = 1, cornerSoftness = 1, vignette = 1, vignetteSize = 0, curvature = 0, shader = 6, signalMode = 0, boost = 0;
@@ -272,7 +272,19 @@ static u64 touchPress = 0;
 static bool tapThisFrame = false;  // a tap was let go this frame (its target was already lit while held)  // buttons a tap presses for one frame (read by the menus)
 static bool touchUp = false, touchDown = false;  // a tap's one-step move
 static int turboRate = 1, volumeLevel = 10, audioFilter = 0;
-static bool autoLoadState = false, pauseInMenu = false, dimInMenu = false;
+static bool autoLoadState = false, pauseInMenu = false;
+// What shows of the game behind the in-game menu: 0 as it is, 1 dimmed, 2 blurred and dimmed. On the menu's
+// Picture and Effects tabs it always shows as it is, so changes there can be seen.
+static int menuBackdrop = 2;
+static const vector<string> MENU_BACKDROPS = {"Off", "Dimmed", "Blurred"};
+static void drawMenuBackdrop() {
+  if (menuBackdrop == 1) gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.6f});
+  else if (menuBackdrop == 2) gfx::blurBackdrop(0.5f);
+}
+// Settings -> Quick-resume save (on by default): quitting a game saves a state of its own (RESUME_SLOT,
+// not one of the player's slots) that opening the game offers first (savestates.inc).
+static bool resumeOnQuit = true;
+static const int RESUME_SLOT = 99;
 // At most one frame in flight: input is read only after the previous frame
 // finished on the GPU (the driver default let frames queue up: 100+ ms lag).
 static const int frameQueue = 1;
@@ -313,6 +325,10 @@ static bool quitApp = false;
 // Settings -> App -> Updates: which GitHub releases the app updates itself from (updater, SW2UI).
 // 0 Stable (full releases), 1 Preview (experimental builds too); -1: not chosen yet, follows this build.
 static int updateChannel = -1;
+// Settings -> App -> Check for updates at start, on by default (-1: never changed, on; 0 off; 1 on): a quiet
+// check at each start, and an offer once for each new version (updateAnnounced: the last offered).
+static int autoUpdateCheck = -1;
+static string updateAnnounced;
 static string appSelfPath;  // the running .nro (argv[0]): what an update replaces
 static int stateSlot = 1, turbo = 0, paletteApplied = -1;
 
@@ -442,7 +458,7 @@ static Json settingsJson(const GameVals& g) {
   j.set("romSortByView", sorts); j.set("playHistory", strings(playHistory));
   j.set("lastPlayedDates", lastPlayedDates);
   j.set("romDir", Json::string(romDir));
-  j.set("advanced", Json::boolean(showAdvanced)); j.set("debugLog", Json::boolean(debugLog)); j.set("updateChannel", Json::number(updateChannel)); j.set("touch", Json::boolean(touchControls)); j.set("menuButton", Json::number(menuButtonMode)); j.set("detailsPanel", Json::boolean(detailsPanel)); j.set("gridView", Json::boolean(gridView)); j.set("artAsked", Json::boolean(artAsked)); j.set("gameTitles", Json::boolean(gameTitles)); j.set("theme", Json::number(themeIndex)); j.set("themeName", Json::string(THEMES[themeIndex].name));
+  j.set("advanced", Json::boolean(showAdvanced)); j.set("debugLog", Json::boolean(debugLog)); j.set("updateChannel", Json::number(updateChannel)); j.set("autoUpdateCheck", Json::number(autoUpdateCheck)); j.set("updateAnnounced", Json::string(updateAnnounced)); j.set("touch", Json::boolean(touchControls)); j.set("menuButton", Json::number(menuButtonMode)); j.set("detailsPanel", Json::boolean(detailsPanel)); j.set("gridView", Json::boolean(gridView)); j.set("artAsked", Json::boolean(artAsked)); j.set("gameTitles", Json::boolean(gameTitles)); j.set("theme", Json::number(themeIndex)); j.set("themeName", Json::string(THEMES[themeIndex].name));
   for (int pl = 0; pl < 2; pl++) { Json m = Json::array(); for (int i = 0; i < NPAD; i++) m.a.push_back(Json::number(padMap[pl][i])); j.set("padMap" + std::to_string(pl + 1), m); }
   {
     Json g = Json::object();
@@ -451,7 +467,7 @@ static Json settingsJson(const GameVals& g) {
   } j.set("core", Json::number(coreSel));
   j.set("runAhead", Json::number(runAhead)); j.set("frameDelay", Json::number(frameDelay)); j.set("audioBuffer", Json::number(audioBuffer));
   j.set("display", Json::number(displayMode)); j.set("rewindMode", Json::number(rewindMode)); j.set("rewindSpeed", Json::number(rewindSpeed)); j.set("ffMode", Json::number(ffMode)); j.set("ffSpeed", Json::number(ffSpeed));
-  j.set("autoLoad", Json::boolean(autoLoadState)); j.set("pauseMenu", Json::boolean(pauseInMenu)); j.set("dimMenu", Json::boolean(dimInMenu));
+  j.set("autoLoad", Json::boolean(autoLoadState)); j.set("resumeOnQuit", Json::boolean(resumeOnQuit)); j.set("pauseMenu", Json::boolean(pauseInMenu)); j.set("menuBackdrop", Json::number(menuBackdrop));
   return j;
 }
 static void saveSettings() {
@@ -478,8 +494,9 @@ static void applySettingsJson(const Json& v) {
     for (const auto& entry : h->a) if (entry.isStr()) playHistory.push_back(entry.s);
   }
   if (const Json* b = v.get("autoLoad")) if (b->isBool()) autoLoadState = b->b;
+  if (const Json* b = v.get("resumeOnQuit")) if (b->isBool()) resumeOnQuit = b->b;
   if (const Json* b = v.get("pauseMenu")) if (b->isBool()) pauseInMenu = b->b;
-  if (const Json* b = v.get("dimMenu")) if (b->isBool()) dimInMenu = b->b;
+  if (const Json* b = v.get("menuBackdrop")) if (b->isNum()) menuBackdrop = std::max(0, std::min(2, (int)b->n));
   statsLevel = pick(v.get("statsLevel"), STATS_LEVELS.size(), statsLevel);
   if (const Json* b = v.get("advanced")) if (b->isBool()) showAdvanced = b->b;
   // Button layouts. Settings from before the remap screen had "faces2" / "facesP2": Switch A, B, X,
@@ -517,6 +534,8 @@ static void applySettingsJson(const Json& v) {
     }
   if (const Json* d = v.get("debugLog")) if (d->isBool()) debugLog = d->b;
   updateChannel = pick(v.get("updateChannel"), 2, -1);
+  if (const Json* a = v.get("autoUpdateCheck")) if (a->isNum() && a->n >= -1 && a->n <= 1) autoUpdateCheck = (int)a->n;
+  if (const Json* a = v.get("updateAnnounced")) if (a->isStr()) updateAnnounced = a->s;
   if (const Json* d = v.get("touch")) if (d->isBool()) touchControls = d->b;
   menuButtonMode = pick(v.get("menuButton"), MENU_BUTTON_MODES.size(), menuButtonMode);
   if (const Json* d = v.get("detailsPanel")) if (d->isBool()) detailsPanel = d->b;
@@ -844,6 +863,7 @@ static string scaleLabel(int i) {
 }
 
 #include "toasts.inc"  // (shared: sw2ui/source)
+#include "fade.inc"  // (shared: sw2ui/source)
 /* ---------------- Timing and stats ---------------- */
 static double shownTimes[601];
 static int shownHead = 0, shownCount = 0;
@@ -979,7 +999,7 @@ static void loadState(bool quietIfNone, int n) {
   memcpy(buf, d.data(), d.size());
   if (!C->state_load((long)d.size())) { showToast("State load failed"); return; }
   C->audio_reset();
-  showToast("Loaded slot " + std::to_string(n));
+  // (no message: the game is visibly back where it was)
 }
 static int newestSlot() {
   int best = 0; double bestT = 0;
@@ -1105,7 +1125,7 @@ static string romError(const vector<uint8_t>& h, const string& err) {
 }
 
 /* ---------------- Game lifecycle ---------------- */
-static void quitGame();
+static void quitGame(bool keepPlace = true);  // keepPlace: save the Resume state (not after an emulation error)
 // Reads a .nes file, or the first .nes file inside a .zip.
 static bool readRom(const Rom& rom, vector<uint8_t>& data, string& err) {
   string path = rom.dir + "/" + rom.name;
@@ -1180,7 +1200,7 @@ static void startGame(const Rom& rom) {
   if (applyCheats()) showToast("Cheats active");
   fitPicture(); crtKey.clear(); applyCrt();
   hintUntil = nowMs() + 6000;
-  if (autoLoadState) loadState(true, newestSlot());
+  if (autoLoadState) if (resumeOnQuit && exists(statePath(RESUME_SLOT))) loadState(true, RESUME_SLOT);  // Auto-load Quick-resume save
   resetClock(); mode = "running"; comboLatch = true;
   resetRewind(); emuAcc = 0; ffLatched = false; ffPrevHeld = false; rwLatched = false; rwPrevHeld = false; rwAcc = 0; rewinding = false; fastForward = false;
   setAudioRatio(1); audioInteg = 0; pendEma = AUDIO_TARGET_FRAMES[audioBuffer];
@@ -1190,8 +1210,24 @@ static void startGame(const Rom& rom) {
   playSavedAt = nowMs(); playAccumSec = 0;
   record("Started %s", rom.name.c_str());
 }
-static void quitGame() {
+// Quick-resume save: the game as it is, saved as the Resume state with its preview, when it is quit.
+static void saveResumeState() {
+  if (!resumeOnQuit || !running) return;
+  const string path = statePath(RESUME_SLOT), png = path + ".png";
+  remove(png.c_str());  // (an old image must never describe a new state)
+  gfx::beginFrame(gfx::Color{0, 0, 0, 1});  // the preview: the last frame without effects, never shown
+  gfx::pictureDrawClean(picture, picX, picY, picW, picH, picCX, picCY, picCW, picCH);
+  const bool shot = gfx::screenshotThumbnail((png + ".new").c_str());
+  gfx::beginFrame(gfx::Color{0, 0, 0, 1}); gfx::endFrame(0);  // (black, as the fade out left it; no message)
+  const long len = C->state_save();
+  if (!len || !writeFile(path + ".new", C->state_buffer(len), len)) { remove((path + ".new").c_str()); remove((png + ".new").c_str()); return; }
+  remove(path.c_str());
+  if (rename((path + ".new").c_str(), path.c_str()) != 0) { remove((path + ".new").c_str()); remove((png + ".new").c_str()); return; }
+  if (shot && rename((png + ".new").c_str(), png.c_str()) != 0) remove((png + ".new").c_str());
+}
+static void quitGame(bool keepPlace) {
   if (!running) return;
+  if (keepPlace) saveResumeState();
   flushPlaytime(running->name);
   saveSram(true);
   C->unload();
@@ -1381,7 +1417,7 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
       act("Save state", [] { openStateSlots(true); }),
       act("Load state", [] { openStateSlots(false); }),
       act("Reset", [] { C->reset(0); closeMenu(); showToast("Reset"); }),
-      act("Quit game", [] { quitGame(); }),
+      act("Quit game", [] { closeMenu(); fadeThen([] { if (running) quitGame(); }); }),  // (the menu goes first: the game fades)
       opt("Run-ahead", [] { return RUN_AHEADS; }, [] { return runAhead; }, [](int v) { runAhead = v; }, saveSettings),
       opt("Stats", [] { return STATS_LEVELS; }, [] { return statsLevel; }, [](int v) { statsLevel = v; }, [] { resetGraph(); saveSettings(); }),
       opt("Aspect", [] { return ASPECTS; }, [] { return aspectMode; }, [](int v) { aspectMode = v; }, pictureChanged),
@@ -1540,7 +1576,9 @@ struct SettingItem { string label; std::function<vector<string>()> choices; std:
 static int effectiveUpdateChannel() { return updateChannel >= 0 ? updateChannel : (strstr(APP_VERSION, "-") ? 1 : 0); }
 static const char* channelName(int c) { return c == 1 ? "Preview" : "Stable"; }
 static bool updateScreen = false;  // the update's boxes are showing (from the check to the end), over the game list
-static void leaveUpdate() { updateScreen = false; mode = "settings"; }
+static string updateReturnMode = "settings";  // where the update's boxes go back to (the game list for the check at start)
+static bool quietUpdateCheck = false;  // the check at start: nothing is shown unless there is a new version to offer
+static void leaveUpdate() { updateScreen = false; mode = updateReturnMode; }
 static string updateRowValue() {
   const updater::Status u = updater::status();
   if (u.phase == updater::CHECKING) return "Checking...";
@@ -1564,11 +1602,12 @@ static vector<SettingItem> settingsItems() {
       {"Download all box art and descriptions", [] { return vector<string>{boxart::status().running && boxArtRow == 1 ? boxArtProgress() : string("Press {A}")}; }, [] { return 0; },
        [](int) { if (settingsByA && !boxart::status().running) startBoxArt(true); }},
       {"On-screen Menu button", [] { return MENU_BUTTON_MODES; }, [] { return menuButtonMode; }, [](int v) { menuButtonMode = v; }},
+      {"Check for updates at start", [] { return OFF_ON; }, [] { return autoUpdateCheck != 0 ? 1 : 0; }, [](int v) { autoUpdateCheck = v; }},
       {"Updates", [] { return vector<string>{"Stable", "Preview"}; }, [] { return effectiveUpdateChannel(); },
        [](int v) { updateChannel = v;
                    showToast(v == 1 ? "Preview: new features as soon as they are ready; less tested" : "Stable: tested versions only", 3500); }},
       {"Check for updates", [] { return vector<string>{updateRowValue()}; }, [] { return 0; },
-       [](int) { if (!settingsByA) return; if (updater::check((updater::Channel)effectiveUpdateChannel())) { updateScreen = true; mode = "updating"; } }},
+       [](int) { if (!settingsByA) return; if (updater::check((updater::Channel)effectiveUpdateChannel())) { quietUpdateCheck = false; updateReturnMode = "settings"; updateScreen = true; mode = "updating"; } }},
       {"UI size", [] { return vector<string>{"Compact", "Normal"}; }, [] { return touchControls ? 1 : 0; }, [](int v) { touchControls = v != 0; ROW_H = touchControls ? 72 : 40; }},
       {"Pair controllers", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) pairControllers(); }},
       {"Player 1 buttons", [] { return vector<string>{padMapIsDefault(0) ? "Standard - {A} to remap" : "Custom - {A} to remap"}; }, [] { return 0; }, [](int) { if (settingsByA) openRemap(0, false); }},
@@ -1598,9 +1637,10 @@ static vector<SettingItem> settingsItems() {
       {"Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }},
       {"Fast-forward", [] { return FF_MODES; }, [] { return ffMode; }, [](int v) { ffMode = v; }},
       {"Fast-forward speed", [] { return FF_SPEEDS; }, [] { return ffSpeed; }, [](int v) { ffSpeed = v; }},
-      {"Auto-load save state", [] { return OFF_ON; }, [] { return autoLoadState ? 1 : 0; }, [](int v) { autoLoadState = v != 0; }},
+      {"Quick-resume save", [] { return OFF_ON; }, [] { return resumeOnQuit ? 1 : 0; }, [](int v) { resumeOnQuit = v != 0; }},
+      {"Auto-load Quick-resume save", [] { return OFF_ON; }, [] { return autoLoadState ? 1 : 0; }, [](int v) { autoLoadState = v != 0; }},
       {"Pause in menu", [] { return OFF_ON; }, [] { return pauseInMenu ? 1 : 0; }, [](int v) { pauseInMenu = v != 0; }},
-      {"Dim game in menu", [] { return OFF_ON; }, [] { return dimInMenu ? 1 : 0; }, [](int v) { dimInMenu = v != 0; }},
+      {"In-game menu background", [] { return MENU_BACKDROPS; }, [] { return menuBackdrop; }, [](int v) { menuBackdrop = v; }},
       {"Volume", [] { return VOLUMES; }, [] { return volumeLevel; }, [](int v) { volumeLevel = v; }},
       {"Audio filter", [] { return FILTERS; }, [] { return audioFilter; }, [](int v) { audioFilter = v; }},
       {"Turbo speed", [] { return TURBO_RATES; }, [] { return turboRate; }, [](int v) { turboRate = v; }},
@@ -1613,7 +1653,7 @@ static void rebuildSettings();
 static const vector<string> SETTINGS_CATS = {"Emulation", "Picture", "Sound & controls", "App"};
 static int settingsCat = 0;  // settingsIndex -1: the cursor is on the category tabs
 static int settingsCatOf(const string& label) {
-  static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Auto-load save state"};
+  static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Quick-resume save", "Auto-load Quick-resume save"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Display", "Frame delay (60 Hz)", "Palette"};
   static const vector<string> SND = {"Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
   return contains(EMU, label) ? 0 : contains(PIC, label) ? 1 : contains(SND, label) ? 2 : 3;  // the rest: App
@@ -1782,7 +1822,7 @@ static void drawGame(bool dim) {
 }
 
 static void drawMenu() {
-  if (dimInMenu) gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.6f});
+  if (!(menuHasTabs && (MENU_CATS[menuCat] == "Picture" || MENU_CATS[menuCat] == "Effects"))) drawMenuBackdrop();
   // The game list's and Settings' layout: accent-bar title, tabs, rows of ROW_H in a list box.
   // The tabbed menu is as wide as Settings and keeps one size (its largest category); other menus
   // (cheats) fit their rows.
@@ -1966,7 +2006,7 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
     bool ok;
     if (last) ok = emulateShown(p, p2, fastForward ? 0 : runAhead, !fastForward);
     else { C->set_audio_discard(1); ok = C->frame(p, p2, 0) >= 0; C->audio_take(); C->set_audio_discard(0); }
-    if (!ok) { quitGame(); showMessage("Something went wrong:\nEmulation stopped.", [] { mode = "browser"; }); return; }
+    if (!ok) { quitGame(false); showMessage("Something went wrong:\nEmulation stopped.", [] { mode = "browser"; }); return; }
     emuCount++;
     // Rewind history: a snapshot every REWIND_EVERY frames.
     if (rewindMode != 0 && snapsReady && ++rewindTick >= REWIND_EVERY) {
@@ -2046,6 +2086,7 @@ static std::function<void(int)> flingDrag;  // a swipe's scroll going on after t
 static float flingV = 0, flingAcc = 0;
 #include "touch.inc"  // (shared: sw2ui/source)
 static void handleUi(u64 bits) {
+  if (fadeBusy()) { touchPress = 0; touchUp = touchDown = false; return; }  // (fading to black: buttons wait)
   Nav ev = navEvents(bits);
   if (ev.up || ev.down || (ev.pressed & (B_A | B_B | B_LEFT | B_RIGHT | B_L | B_R))) touchScrolled = false;
   if (ev.up || ev.down || ev.pressed) stopFling();  // a button stops a swipe's scroll
@@ -2372,12 +2413,33 @@ static void installUpdate() {
   quitApp = true;
 }
 // Answers the updater's results with questions, in the menus (never over a game).
+// Check for updates at start (on by default): a quiet check at each start, with internet.
+static bool updateStartPending = true;
+static void startQuietUpdateCheck() {
+  if (!internetConnected()) return;
+  quietUpdateCheck = true; updateReturnMode = "browser";
+  if (!updater::check((updater::Channel)effectiveUpdateChannel())) quietUpdateCheck = false;
+}
+static void maybeStartUpdateCheck() { if (autoUpdateCheck != 0) startQuietUpdateCheck(); }  // (on unless turned off)
 static void pollUpdater() {
   static updater::Phase shown = updater::IDLE;
   const updater::Status u = updater::status();
   if (u.phase == shown) return;
   if (running || (mode != "settings" && mode != "browser" && mode != "updating")) return;
   shown = u.phase;
+  if (quietUpdateCheck) {  // the check at start: silent unless a version not offered before is out
+    if (u.phase == updater::CHECKING) return;
+    quietUpdateCheck = false;
+    if (u.phase == updater::CHECKED && u.compare > 0 && u.hasAsset && u.latestVersion != updateAnnounced && !running && mode == "browser") {
+      updateAnnounced = u.latestVersion; saveSettings();
+      record("update: offered %s at start (running %s)", u.latestVersion.c_str(), APP_VERSION);
+      updateReturnMode = "browser"; updateScreen = true;
+      const string mb = std::to_string((int)((u.size + 524288) / 1048576)) + " MB";
+      showQuestion("Version " + updater::friendlyVersion(u.latestVersion) + " of SW2NES is available (you have " + updater::friendlyVersion(APP_VERSION) + ").\n\nDownload it now? It is " + mb + ".",
+                   "Download", "Not now", [] { if (updater::download()) mode = "updating"; else leaveUpdate(); }, [] { updater::reset(); leaveUpdate(); });
+    } else { updater::reset(); shown = updater::IDLE; }
+    return;
+  }
   const string have = updater::friendlyVersion(APP_VERSION), latest = updater::friendlyVersion(u.latestVersion);
   const string ch = channelName(effectiveUpdateChannel());
   if (u.phase == updater::FAILED) { record("update: %s", u.message.c_str()); showMessage(u.message, [] { updater::reset(); leaveUpdate(); }); }
@@ -2398,6 +2460,13 @@ static void pollUpdater() {
   } else if (u.phase == updater::IDLE) shown = updater::IDLE;
 }
 
+static PanelFade menuFade, settingsFade;  // (fade.inc)
+// Settings over the game list, blurred and dark behind, at its fade's opacity.
+static void drawSettingsFaded() {
+  const size_t h0 = hits.size();
+  gfx::opacity = settingsFade.alpha(); gfx::blurBackdrop(0.45f); drawSettings(); gfx::opacity = 1;
+  if (mode != "settings") hits.resize(h0);  // (closed: its touch targets went with it)
+}
 int main(int argc, char** argv) {
   if (argc > 0 && argv[0]) appSelfPath = argv[0];
   updater::configure({"Rodpad/SW2NES", "sw2nes.nro", APP_VERSION, appSelfPath.empty() ? string(DATA_DIR) + "/sw2nes.nro" : appSelfPath, "SW2NES-updater"});
@@ -2490,11 +2559,22 @@ int main(int argc, char** argv) {
     double t = nowMs();
     pollUpdater();
     hits.clear();  // drawing below registers this frame's touch targets
+    {  // Settings and the in-game menu fade in and out quickly (from and back to the game list or the game only)
+      static string drawnMode;
+      if (mode != drawnMode) {
+        if (mode == "menu" && running) menuFade.open(drawnMode == "running");
+        else if (drawnMode == "menu") menuFade.close(mode == "running");
+        if (mode == "settings") settingsFade.open(drawnMode == "browser");
+        else if (drawnMode == "settings") settingsFade.close(mode == "browser");
+        drawnMode = mode;
+      }
+    }
     {  // box art: reload as it arrives; say how it went when the run ends
       static bool artWasRunning = false; static int artSeen = 0;
       auto& b = boxart::status();
       if (b.running && b.found != artSeen) { artSeen = b.found; clearArtCache(); staleCovers(false); }
       if (mode == "browser" && artCheckPending) { artCheckPending = false; maybeAskArt(); }
+      if (mode == "browser" && updateStartPending) { updateStartPending = false; maybeStartUpdateCheck(); }  // (after the box art question, if any)
       if (artWasRunning && !b.running) { clearArtCache(); staleCovers(true); resetTitles(); orderRoms(); artSeen = 0; showToast(b.message, 4000); }
       artWasRunning = b.running;
       if (titleIndexDirty && !b.running) saveTitleIndex();  // (new titles read: kept for the next start)
@@ -2504,15 +2584,19 @@ int main(int argc, char** argv) {
     if (gameView != (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots"))) gfx::beginFrame(running ? gfx::Color{0, 0, 0, 1} : col(C_BG));
     if (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots")) {
       drawGame(mode != "running");
-      if (mode == "menu") drawMenu();
-      if (mode == "remap") { if (dimInMenu) gfx::rect(0, 0, gfx::UI_W, gfx::UI_H, gfx::Color{0, 0, 0, 0.6f}); drawRemap(); }
+      if (mode == "menu" || (mode == "running" && menuFade.alpha() > 0)) {  // (closed: it fades out over the game)
+        const size_t h0 = hits.size();
+        gfx::opacity = menuFade.alpha(); drawMenu(); gfx::opacity = 1;
+        if (mode != "menu") hits.resize(h0);  // (its touch targets went with it)
+      }
+      if (mode == "remap") { drawMenuBackdrop(); drawRemap(); }
       if (mode == "ggedit") drawCodeEditor();
     } else if (updateScreen && (mode == "updating" || mode == "message")) drawBrowser();  // the update's boxes: over the game list
-    else if (mode == "settings") drawSettings();
+    else if (mode == "settings") { drawBrowser(); drawSettingsFaded(); }  // (the game list behind, blurred and dark)
     else if (mode == "credits") drawCredits();
     else if (mode == "remap") drawRemap();
     else if (mode == "folders") drawFolderPicker();
-    else drawBrowser();
+    else { drawBrowser(); if (mode == "browser" && settingsFade.alpha() > 0) drawSettingsFaded(); }  // (closed: it fades out)
     if (mode == "message") drawMessage();
     if (mode == "updating") drawUpdating();
     if (mode == "continue") drawContinue();
@@ -2534,9 +2618,11 @@ int main(int argc, char** argv) {
       showToast(ok ? string("Screenshot saved: ") + name : "Screenshot failed");
     }
     drawToast();
+    drawFade();  // (over everything)
     double td = nowMs();
     gfx::endFrame(frameQueue);
     double te = nowMs();
+    fadeStep();  // (black on screen: start or quit the game now)
     phase[0] += tb - ta; phase[1] += tc - tb; phase[2] += t - tc; phase[3] += td - t; phase[4] += te - td; phaseN++;
 
     double after = nowMs();

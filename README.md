@@ -53,7 +53,7 @@ app's file cannot be replaced.)
 - Curvature, rounded corners, vignette and brightness boost
 - Aspect ratio (1:1, 8:7, 4:3, Stretch), integer or fit scaling, overscan
 - Colour palettes, volume and audio filter
-- 4 save-state slots per game, battery saves, optional auto-load of the latest state
+- 4 save-state slots per game, battery saves, and a Quick-resume save made when you quit (which can load by itself next time)
 - Two players, with separate button mapping and turbo for each
 - Game list with All / Favourites / Recent tabs, search, sorting (name, last played, date added),
   Last Played dates and time played; games are found in subfolders of the ROM folder too
