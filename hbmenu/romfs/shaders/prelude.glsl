@@ -17,6 +17,7 @@ uniform vec2 src;
 uniform int crt;
 uniform float dim;
 uniform vec2 corner;            // radius px, edge softness px
+uniform vec2 screen;            // the screen, px (the vertex shader's)
 uniform vec2 vignette;          // strength, start
 uniform vec2 curve;             // barrel x, y
 uniform float frameCount;
@@ -58,13 +59,17 @@ void main() {
     // n = 4): unlike a circular arc, the curve eases in from the straight edge
     // with no sudden change of curvature, as on a CRT tube. The squircle is
     // drawn larger than the arc radius so it looks about as round.
+    // The fade to black is all inside the edge, along the sides, top and bottom
+    // as at the corners, and the edge is the part of the picture on the screen:
+    // a picture that reaches or passes the screen's edge fades into its own area.
     float R = corner.x * 1.6;
-    vec2 h = size * 0.5, d = abs(pw - h) - h + vec2(R);
+    vec2 lo = max(vec2(0.0), -origin), hi = max(lo + 1.0, min(size, screen - origin));
+    vec2 h = (hi - lo) * 0.5, d = abs(pw - lo - h) - h + vec2(R);
     vec2 q4 = max(d, 0.0) / max(R, 1.0);
     float n4 = R * sqrt(sqrt(q4.x * q4.x * q4.x * q4.x + q4.y * q4.y * q4.y * q4.y));
     float e = n4 + min(max(d.x, d.y), 0.0) - R;
     float soft = corner.x > 0.0 ? clamp(corner.y, 1.0, corner.x * 0.6) : 1.0;
-    c *= smoothstep(0.0, 1.0, clamp(0.5 - e / soft, 0.0, 1.0));
+    c *= smoothstep(0.0, 1.0, clamp(-e / soft, 0.0, 1.0));
   }
   fragColor = vec4(clamp(c, 0.0, 1.0) * dim, 1.0);
 }

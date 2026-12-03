@@ -50,7 +50,7 @@ app's file cannot be replaced.)
 - GPU shaders: CRT-Royale (lite), CRT-Geom, CRT-Lottes, CRT-Easymode, CRT-Aperture,
   zfast CRT, LCD grid, Scale2x, sharp bilinear, bilinear
 - NTSC signal simulation (composite, composite with dot crawl, S-Video)
-- Curvature, rounded corners, vignette and brightness boost
+- Curvature (Very light to Strong), rounded corners with soft edges, vignette and brightness boost
 - Aspect ratio (1:1, 8:7, 4:3, Stretch), integer or fit scaling, overscan
 - Colour palettes, volume and audio filter
 - 4 save-state slots per game, battery saves, and a Quick-resume save made when you quit (which can load by itself next time)

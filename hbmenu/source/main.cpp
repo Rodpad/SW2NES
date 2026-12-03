@@ -138,8 +138,8 @@ static const vector<string> BOOSTS = {"Off", "Low", "Medium", "High"};
 static const float BOOST_K[4] = {1.0f, 1.3f, 1.6f, 2.0f};
 
 static const vector<string> SIGNALS = {"RGB", "Composite", "Composite + dot crawl", "S-Video"};
-static const vector<string> CURVATURES = {"Off", "Light", "Medium", "Strong"};
-static const float CURVATURE[4] = {0, 0.03f, 0.055f, 0.09f};
+static const vector<string> CURVATURES = {"Off", "Very light", "Light", "Medium", "Strong"};
+static const float CURVATURE[5] = {0, 0.015f, 0.03f, 0.055f, 0.09f};
 // Latency and playback options (all games).
 static const vector<string> RUN_AHEADS = {"Off", "1 frame", "2 frames"};
 static const vector<string> FRAME_DELAYS = {"Off", "4 ms", "8 ms"};  // 12 ms overran 60 Hz refreshes
@@ -420,7 +420,9 @@ static void setGameValuesJson(const Json& v) {
   volumeLevel = pick(v.get("volume"), VOLUMES.size(), volumeLevel); audioFilter = pick(v.get("filter"), FILTERS.size(), audioFilter);
   cornerRadius = pick(v.get("corner"), CORNER_RADII.size(), cornerRadius); cornerSoftness = pick(v.get("cornerSoft"), CORNER_SOFTNESS.size(), cornerSoftness);
   vignette = pick(v.get("vignette"), VIGNETTES.size(), vignette); vignetteSize = pick(v.get("vignetteSize"), VIGNETTE_SIZES.size(), vignetteSize);
-  curvature = pick(v.get("curvature"), CURVATURES.size(), curvature);
+  // "curve": the index since Very light was added; "curvature": Off, Light, Medium, Strong (settings saved before it)
+  if (const Json* x = v.get("curve")) curvature = pick(x, CURVATURES.size(), curvature);
+  else if (const Json* x = v.get("curvature")) { const int o = pick(x, 4, -1); if (o >= 0) curvature = o ? o + 1 : 0; }
   shader = pick(v.get("shader"), SHADERS.size(), shader);
   signalMode = pick(v.get("signal"), SIGNALS.size(), signalMode);
   boost = pick(v.get("boost"), BOOSTS.size(), boost);
@@ -437,7 +439,7 @@ static Json gameJson(const GameVals& g) {
   j.set("faces", f);
   Json f2 = Json::array(); for (int i = 0; i < 4; i++) f2.a.push_back(Json::number(g.faces2p[i]));
   j.set("facesP2", f2); j.set("turbo", Json::number(g.turbo)); j.set("volume", Json::number(g.volume)); j.set("filter", Json::number(g.filter));
-  j.set("corner", Json::number(g.corner)); j.set("cornerSoft", Json::number(g.cornerSoft)); j.set("vignette", Json::number(g.vignette)); j.set("vignetteSize", Json::number(g.vignetteSize)); j.set("curvature", Json::number(g.curve)); j.set("shader", Json::number(g.shader)); j.set("signal", Json::number(g.signal)); j.set("boost", Json::number(g.boost));
+  j.set("corner", Json::number(g.corner)); j.set("cornerSoft", Json::number(g.cornerSoft)); j.set("vignette", Json::number(g.vignette)); j.set("vignetteSize", Json::number(g.vignetteSize)); j.set("curve", Json::number(g.curve)); j.set("curvature", Json::number(g.curve > 1 ? g.curve - 1 : g.curve)); j.set("shader", Json::number(g.shader)); j.set("signal", Json::number(g.signal)); j.set("boost", Json::number(g.boost));
   return j;
 }
 static Json strings(const vector<string>& v) { Json a = Json::array(); for (auto& s : v) a.a.push_back(Json::string(s)); return a; }
@@ -451,7 +453,7 @@ static Json settingsJson(const GameVals& g) {
   Json f2 = Json::array(); for (int i = 0; i < 4; i++) f2.a.push_back(Json::number(g.faces2p[i]));
   j.set("facesP2", f2); j.set("turbo", Json::number(g.turbo)); j.set("palette", Json::number(g.palette));
   j.set("volume", Json::number(g.volume)); j.set("filter", Json::number(g.filter));
-  j.set("corner", Json::number(g.corner)); j.set("cornerSoft", Json::number(g.cornerSoft)); j.set("vignette", Json::number(g.vignette)); j.set("vignetteSize", Json::number(g.vignetteSize)); j.set("curvature", Json::number(g.curve)); j.set("shader", Json::number(g.shader)); j.set("signal", Json::number(g.signal)); j.set("boost", Json::number(g.boost));
+  j.set("corner", Json::number(g.corner)); j.set("cornerSoft", Json::number(g.cornerSoft)); j.set("vignette", Json::number(g.vignette)); j.set("vignetteSize", Json::number(g.vignetteSize)); j.set("curve", Json::number(g.curve)); j.set("curvature", Json::number(g.curve > 1 ? g.curve - 1 : g.curve)); j.set("shader", Json::number(g.shader)); j.set("signal", Json::number(g.signal)); j.set("boost", Json::number(g.boost));
   j.set("recent", strings(recentGames)); j.set("favourites", strings(favourites));
   Json sorts = Json::array();
   for (int sort : romSortByView) sorts.a.push_back(Json::number(sort));
@@ -479,7 +481,7 @@ static void applySettingsJson(const Json& v) {
   Json gv = Json::object();
   if (const Json* f = v.get("faces2")) gv.set("faces", *f);
   if (const Json* f = v.get("facesP2")) gv.set("facesP2", *f);
-  for (const char* k : {"turbo", "palette", "volume", "filter", "aspect", "scale", "crop", "corner", "cornerSoft", "vignette", "vignetteSize", "curvature", "shader", "signal", "boost"}) if (const Json* x = v.get(k)) gv.set(k, *x);
+  for (const char* k : {"turbo", "palette", "volume", "filter", "aspect", "scale", "crop", "corner", "cornerSoft", "vignette", "vignetteSize", "curvature", "curve", "shader", "signal", "boost"}) if (const Json* x = v.get(k)) gv.set(k, *x);
   setGameValuesJson(gv);
   if (const Json* r = v.get("recent")) if (r->isArr()) { recentGames.clear(); for (auto& x : r->a) if (x.isStr() && (int)recentGames.size() < RECENT_MAX) recentGames.push_back(x.s); }
   if (const Json* r = v.get("favourites")) if (r->isArr()) { favourites.clear(); for (auto& x : r->a) if (x.isStr()) favourites.push_back(x.s); }
