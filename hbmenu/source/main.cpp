@@ -968,8 +968,6 @@ static void applyDisplayMode() {
   else gfx::setHighRefresh(false);  // every 60 Hz refresh (and no 120 Hz request)
   declareVrr(palGame());
 }
-// Motion at a fixed 120 Hz: when a frame is sent, after the wait for the screen (between its deadlines).
-static const double MOTION_SEND_MS = 10.0;
 static bool docked() { return appletGetOperationMode() == AppletOperationMode_Console; }
 // Motion: needs two refreshes per frame (120 Hz). Why it cannot run now, or "". A 50 Hz game (VRR):
 // BFI and Framegen (two presents a frame, the second a 120 Hz refresh after the first); the CRT
@@ -2729,16 +2727,9 @@ int main(int argc, char** argv) {
       while (nowMs() < palNext) {}
       palNext += period;
     } else palNext = 0;
-    // Motion at a fixed 120 Hz: each refresh is finished drawing before it is sent, and the frame goes
-    // out a fixed time after the wait (which ends just after a refresh). With little to draw (NES) the
-    // GPU runs slowly, and a refresh sent unfinished was now and then not ready in time: with BFI the
-    // picture stayed lit, or dark, for two refreshes, and flickered.
-    if (frameDrawn && fixed120() && motionOn) {
-      gfx::finishDrawing();
-      const double at = tb + MOTION_SEND_MS;
-      while (nowMs() < at - 0.6) svcSleepThread(300000);
-      while (nowMs() < at) {}
-    }
+    // Motion at a fixed 120 Hz: each refresh is finished drawing before it is sent (with little to
+    // draw the GPU runs slowly, and a refresh sent unfinished could be late), then sent at once.
+    if (frameDrawn && fixed120() && motionOn) gfx::finishDrawing();
     gfx::endFrame(frameQueue);
     double te = nowMs();
     // 120 Hz: a new NES frame is shown for a second refresh too (the next loop then waits for
