@@ -46,7 +46,7 @@ using gfx::Color;
 static const char* DEFAULT_ROM_DIR = "sdmc:/roms/nes";
 static std::string romDir = DEFAULT_ROM_DIR;
 static const char* DATA_DIR = "sdmc:/switch/sw2nes";
-static const double NES_RATE = 60.0988;
+static const double NES_RATE = 60.0988, PAL_RATE = 50.0070;  // NES frames per second: NTSC, PAL (unused: the cores run NTSC)
 // Npad button bits (the same values the JS app uses).
 enum { B_A = 1, B_B = 2, B_X = 4, B_Y = 8, B_L = 64, B_R = 128, B_PLUS = 1024, B_MINUS = 2048,
        B_LEFT = 4096, B_UP = 8192, B_RIGHT = 16384, B_DOWN = 32768, B_SL = 65536, B_SU = 131072, B_SR = 262144, B_SD = 524288 };
@@ -146,7 +146,12 @@ static const vector<string> FRAME_DELAYS = {"Off", "4 ms", "8 ms"};  // 12 ms ov
 static const int FRAME_DELAY_MS[3] = {0, 4, 8};
 static const vector<string> AUDIO_BUFFERS = {"Small", "Normal", "Large"};
 static const int AUDIO_TARGET_FRAMES[3] = {1920, 2880, 4320};  // queued audio: 40 / 60 / 90 ms at 48 kHz
-static const vector<string> DISPLAY_MODES = {"60 Hz", "120 Hz / VRR"};
+// 120 Hz (the default): the screen at 120 Hz with VRR off where it can run at 120 Hz, each NES frame
+// shown for two refreshes, so the screen itself paces the game (even frame times; the base for CRT
+// beam simulation). A screen without 120 Hz stays at its 60 Hz mode, one refresh per frame.
+// (VRR was removed: the app had to pace frames by its own clock, which made frame times wobble, and
+// the NES rate is only 0.16% off 60 Hz, which the audio stretch covers. Saved value 1 was VRR.)
+static const vector<string> DISPLAY_MODES = {"60 Hz", "120 Hz"};
 static const vector<string> REWIND_MODES = {"Off", "Hold", "Toggle"};
 static const vector<string> REWIND_SPEEDS = {"1x", "1.5x", "2x", "3x", "4x"};
 static const double REWIND_FACTOR[] = {1, 1.5, 2, 3, 4};
@@ -171,6 +176,7 @@ static const int RECENT_MAX = 5, SLOT_COUNT = 4;
 // Defaults (the author's chosen setup, 2026-11-14).
 static int aspectMode = 2, scaleMode = 0, cropMode = 2, crtStyle = 0, paletteMode = 0, statsLevel = 0;
 static int runAhead = 1, frameDelay = 2, audioBuffer = 0, displayMode = 1, ffMode = 1, ffSpeed = 1;
+static int beamMode = 0;  // Motion: Off, CRT beam (LCD), CRT beam (OLED), BFI, Framegen (OLED and BFI only on a TV: see beamChoices)
 static int rewindMode = 1, rewindSpeed = 0;
 // Emulation core: QuickNES (fast, few mappers) or Nestopia UE (accurate, nearly all mappers).
 static const vector<string> CORES = {"QuickNES", "Nestopia"};
@@ -312,6 +318,7 @@ struct Patch { long offset; uint8_t orig; };
 struct Running {
   string name, base;
   bool battery = false, perGame = false;
+  bool pal = false;  // a 50 Hz game
   uint32_t sramHash = 0;
   double sramCheck = 0;
   GameVals globalVals;
@@ -468,7 +475,7 @@ static Json settingsJson(const GameVals& g) {
     j.set("gamePadMaps", g);
   } j.set("core", Json::number(coreSel));
   j.set("runAhead", Json::number(runAhead)); j.set("frameDelay", Json::number(frameDelay)); j.set("audioBuffer", Json::number(audioBuffer));
-  j.set("display", Json::number(displayMode)); j.set("rewindMode", Json::number(rewindMode)); j.set("rewindSpeed", Json::number(rewindSpeed)); j.set("ffMode", Json::number(ffMode)); j.set("ffSpeed", Json::number(ffSpeed));
+  j.set("display", Json::number(displayMode)); j.set("beam", Json::number(beamMode)); j.set("rewindMode", Json::number(rewindMode)); j.set("rewindSpeed", Json::number(rewindSpeed)); j.set("ffMode", Json::number(ffMode)); j.set("ffSpeed", Json::number(ffSpeed));
   j.set("autoLoad", Json::boolean(autoLoadState)); j.set("resumeOnQuit", Json::boolean(resumeOnQuit)); j.set("pauseMenu", Json::boolean(pauseInMenu)); j.set("menuBackdrop", Json::number(menuBackdrop));
   return j;
 }
@@ -549,7 +556,8 @@ static void applySettingsJson(const Json& v) {
   if (const Json* r = v.get("romDir")) if (r->isStr() && !r->s.empty()) romDir = r->s;
   coreSel = pick(v.get("core"), CORES.size(), coreSel);
   runAhead = pick(v.get("runAhead"), RUN_AHEADS.size(), runAhead); frameDelay = pick(v.get("frameDelay"), FRAME_DELAYS.size(), frameDelay);
-  audioBuffer = pick(v.get("audioBuffer"), AUDIO_BUFFERS.size(), audioBuffer); displayMode = pick(v.get("display"), DISPLAY_MODES.size(), displayMode);
+  audioBuffer = pick(v.get("audioBuffer"), AUDIO_BUFFERS.size(), audioBuffer); displayMode = pick(v.get("display"), DISPLAY_MODES.size(), displayMode); beamMode = pick(v.get("beam"), 5, beamMode);
+  if (beamMode == 3) beamMode = 2;  // (BFI, not offered for now: CRT beam (OLED) instead)
   ffMode = pick(v.get("ffMode"), FF_MODES.size(), ffMode); ffSpeed = pick(v.get("ffSpeed"), FF_SPEEDS.size(), ffSpeed);
   if (v.get("rewindMode")) rewindMode = pick(v.get("rewindMode"), REWIND_MODES.size(), rewindMode);
   else if (const Json* b = v.get("rewind")) if (b->isBool()) rewindMode = b->b ? 1 : 0;
@@ -557,7 +565,6 @@ static void applySettingsJson(const Json& v) {
   // ("crt": the CRT strip styles were replaced by shaders in 2.5.0; old values are ignored.)
 }
 static Json defaultSettings;  // the built-in defaults, captured before the settings file is read
-static bool displaySaved = false;  // the file chose a display mode (otherwise 120 Hz only where available)
 // Whether the console is online now (the system's own connection status; no request is made).
 static bool internetConnected() {
   if (R_FAILED(nifmInitialize(NifmServiceType_User))) return false;
@@ -578,7 +585,6 @@ static void loadSettings() {
   if (!v.get("gridView")) gridView = internetConnected();
   if (const Json* dates = v.get("lastPlayedDates"); dates && dates->type == Json::OBJ)
     lastPlayedDates = *dates;
-  displaySaved = v.get("display") != nullptr;
   if (const Json* d = v.get("frameDelay")) if (d->isNum() && d->n >= FRAME_DELAYS.size()) frameDelay = (int)FRAME_DELAYS.size() - 1;  // 12 ms -> 8 ms cap
 }
 // Settings -> Reset all settings: back to the built-in defaults (recent games,
@@ -923,12 +929,9 @@ static bool snapsReady = false;
 static int rewindHead = 0, rewindCount = 0, rewindTick = 0;
 static bool ffLatched = false, ffPrevHeld = false, rwLatched = false, rwPrevHeld = false, rewinding = false, fastForward = false;
 static double rwAcc = 0;
-static double emuAcc = 0, ffAcc = 0, audioInteg = 0, loopGapMs = 16.69, loopStartPrev = 0, vrrNext = 0;
-// The screen's refresh period when the loop is not paced by the game (menus):
-// 120 Hz / VRR timing is used only when the screen really runs faster than 60 Hz.
-static double freeTickMs = 0;
-// VI2's report of the display (polled about once a second): the 120 Hz / VRR
-// timing is used only while the display really is at 120 Hz or has VRR active.
+static double emuAcc = 0, ffAcc = 0, audioInteg = 0, loopGapMs = 16.69, loopStartPrev = 0, palNext = 0;
+// VI2's report of the display (polled about once a second): each frame is shown
+// for two refreshes only while the display really is at 120 Hz.
 static unsigned dispHz = 0;
 static bool dispVrr = false, dispCan120 = false, dispKnown = false;
 static double dispPolled = 0;
@@ -941,14 +944,75 @@ static void pollDisplay(double t) {
   if (ok) { dispHz = hz; dispVrr = vrr; dispCan120 = can; }
   dispKnown = ok;
 }
-static bool highRefresh() {
-  if (displayMode != 1) return false;
-  if (dispKnown) return dispHz >= 120 || dispVrr;
-  return freeTickMs > 0 && freeTickMs < 12;  // fallback: measured refresh in menus
+// 120 Hz while the screen really is at 120 Hz (otherwise one refresh per frame, as 60 Hz).
+static bool palGame() { return running && running->pal; }
+static bool fixed120() { return displayMode == 1 && !palGame() && dispKnown && dispHz >= 120 && !dispVrr; }
+// NES frames per second, and the time between shown frames when the display paces the game.
+static double gameRate() { return palGame() ? PAL_RATE : NES_RATE; }
+static double pacedMs() { return palGame() ? 20.0 : 1000.0 / 60; }
+// Asks for 120 Hz with VRR off; VI2 changes the screen to 120 Hz only where the system and the
+// display allow it (the handheld screen; a TV with a 120 Hz mode), else it stays at its 60 Hz mode.
+// A 50 Hz (PAL) game: VRR (there is no 50 or 100 Hz mode), every frame presented at an exact 50 Hz
+// deadline (palPresent). Asking the system for 50 frames a second instead gave 40 (every third 120 Hz
+// refresh) and no VRR. Without VRR the game follows the clock.
+// VRR is off everywhere else: the system allows it for a window by default, so it is declined
+// explicitly (from start-up, in menus and at 60 Hz too), and the display capability with it.
+static void declareVrr(bool on) {
+  nwindowSetVrr(nwindowGetDefault(), on);
+  Vi2Display* d = NULL;
+  if (R_SUCCEEDED(nwindowGetVi2Display(nwindowGetDefault(), &d)) && d) vi2SetDisplayVrrCapability(d, on);
+}
+static void applyDisplayMode() {
+  if (palGame()) nwindowSetFrameRates(nwindowGetDefault(), 0, 0, true);
+  else if (displayMode == 1) nwindowSetFrameRates(nwindowGetDefault(), 0, 0, false);  // every refresh, VRR off
+  else gfx::setHighRefresh(false);  // every 60 Hz refresh (and no 120 Hz request)
+  declareVrr(palGame());
+}
+// Motion at a fixed 120 Hz: when a frame is sent, after the wait for the screen (between its deadlines).
+static const double MOTION_SEND_MS = 10.0;
+static bool docked() { return appletGetOperationMode() == AppletOperationMode_Console; }
+// Motion: needs two refreshes per frame (120 Hz). Why it cannot run now, or "". A 50 Hz game (VRR):
+// BFI and Framegen (two presents a frame, the second a 120 Hz refresh after the first); the CRT
+// beam's rolling scan needs the fixed 120 Hz.
+static string beamBlocked(bool crt) {
+  if (crt && palGame()) return "off for 50 Hz games";
+  if (displayMode != 1) return "needs Display at 120 Hz";
+  if (dispKnown && dispHz < 120 && !dispVrr) return "this screen is 60 Hz";
+  if (palGame() && dispKnown && !dispVrr) return "needs VRR in 50 Hz games";
+  return "";
+}
+static bool motionReady() { return fixed120() || (palGame() && displayMode == 1 && dispVrr && (beamMode == 4 || (beamMode == 3 && docked()))); }
+// Motion: what a frame's two 120 Hz refreshes show. CRT beam (LCD or OLED): a simulated CRT's rolling
+// scan; BFI (black frame insertion): the frame, then black; Framegen: an in-between frame, then
+// the frame. CRT beam (OLED) and BFI only when docked: the handheld screen is an LCD, where the same
+// refresh always lit can build up image retention. Either chosen on a TV stays the choice: undocked
+// it runs as CRT beam (LCD) (shown as such), and docked again it is what was chosen again.
+// BFI is not offered for now (on a TV it flickered now and then in SW2NES only; to be looked at again).
+static vector<int> beamValues() { return docked() ? vector<int>{0, 1, 2, 4} : vector<int>{0, 1, 4}; }
+static vector<string> beamChoices() {
+  vector<string> c = {"Off", "CRT beam (LCD)"};
+  if (docked()) c.push_back("CRT beam (OLED)");
+  else if (beamMode == 2) c[1] = "CRT beam (LCD; OLED when docked)";
+  else if (beamMode == 3) c[1] = "CRT beam (LCD; BFI when docked)";
+  c.push_back("Framegen");
+  for (size_t i = 1; i < c.size(); i++) { const string why = beamBlocked(c[i].rfind("CRT", 0) == 0); if (!why.empty()) c[i] += " (" + why + ")"; }
+  return c;
+}
+static int beamGet() {
+  const int v = beamMode >= 2 && beamMode <= 3 && !docked() ? 1 : beamMode;
+  const vector<int> vals = beamValues();
+  for (size_t i = 0; i < vals.size(); i++) if (vals[i] == v) return (int)i;
+  return 0;
+}
+static void beamSet(int i) {
+  const vector<int> vals = beamValues();
+  const int v = i >= 0 && i < (int)vals.size() ? vals[i] : 0;
+  if (!(v == 1 && beamMode >= 2 && beamMode <= 3 && !docked())) beamMode = v;
 }
 static void resetRewind() { rewindHead = rewindCount = rewindTick = 0; }
 static void setAudioRatio(double r) { if (r != audioRatio) { audioRatio = r; C->set_audio_ratio(r); } }
-static void resetClock() { shownHead = shownCount = 0; resetGraph(); lastSwap = 0; }
+static double lastShownAt = 0;
+static void resetClock() { shownHead = shownCount = 0; resetGraph(); lastSwap = 0; lastShownAt = 0; }
 
 /* ---------------- Battery saves and save states ---------------- */
 static uint32_t hashSram() {
@@ -1171,6 +1235,8 @@ static void startGame(const Rom& rom) {
   running->name = rom.name;
   running->base = string(DATA_DIR) + "/" + sanitize(rom.name);
   running->battery = C->has_battery() != 0;
+  running->pal = false;  // (the NES cores run every game at NTSC timing)
+  applyDisplayMode(); tickMs = pacedMs();  // (a 50 Hz game: VRR at 50 frames a second)
   if (running->battery) {
     vector<uint8_t> s;
     if (readFile(running->base + ".srm", s, 65536)) {
@@ -1181,7 +1247,7 @@ static void startGame(const Rom& rom) {
   }
   C->power();
   snapsReady = C->snap_alloc(1 + REWIND_CAP) > 0;
-  record("Core %s, battery %d (%d bytes)", C->name, running->battery ? 1 : 0, C->sram_size());
+  record("Core %s, battery %d (%d bytes), %s", C->name, running->battery ? 1 : 0, C->sram_size(), running->pal ? "PAL 50 Hz" : "NTSC 60 Hz");
   string t; Json j;
   if (readText(slotsPath(), t) && Json::parse(t, j) && j.type == Json::OBJ) running->slots = j;
   stateSlot = autoLoadState ? newestSlot() : 1;
@@ -1234,7 +1300,9 @@ static void quitGame(bool keepPlace) {
   saveSram(true);
   C->unload();
   if (running->perGame) setGameValues(running->globalVals);
+  const bool wasPal = running->pal;
   delete running; running = nullptr;
+  if (wasPal) { applyDisplayMode(); tickMs = pacedMs(); }  // (back to the Display setting)
   orderRoms();
   mode = "browser";
 }
@@ -1433,6 +1501,7 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
       opt("Corner softness", [] { return CORNER_SOFTNESS; }, [] { return cornerSoftness; }, [](int v) { cornerSoftness = v; }, pictureChanged),
       opt("Vignette", [] { return VIGNETTES; }, [] { return vignette; }, [](int v) { vignette = v; }, pictureChanged),
       opt("Vignette size", [] { return VIGNETTE_SIZES; }, [] { return vignetteSize; }, [](int v) { vignetteSize = v; }, pictureChanged),
+      opt("Motion", beamChoices, beamGet, beamSet, saveSettings),
       opt("Palette", [] { return PALETTES; }, [] { return paletteMode; }, [](int v) { paletteMode = v; }, [] { refreshPicture(); saveSettings(); }),
       opt("Settings for", [] { return vector<string>{"All games", "This game"}; }, [] { return running->perGame ? 1 : 0; }, [](int v) { setPerGame(v != 0); },
           [] { pictureChanged(); refreshPicture(); }),
@@ -1462,7 +1531,7 @@ static vector<MenuItem> menuItemsFor(int cat, bool adv) {
   vector<MenuItem> kept;
   static const vector<string> EMU = {"Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Stats"};
   static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness",
-                                     "Vignette", "Vignette size", "Settings for", "Palette"};
+                                     "Vignette", "Vignette size", "Motion", "Settings for", "Palette"};
   static const vector<string> CTL = {"Rewind", "Fast-forward", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset buttons to standard"};
   auto catOf = [](const string& l) { return contains(EMU, l) ? 1 : contains(PIC, l) ? 2 : contains(CTL, l) ? 3 : 0; };
   for (auto& m : items) if ((adv || !contains(ADVANCED_MENU, m.label)) && catOf(m.label) == cat) kept.push_back(m);
@@ -1634,7 +1703,8 @@ static vector<SettingItem> settingsItems() {
       {"Run-ahead", [] { return RUN_AHEADS; }, [] { return runAhead; }, [](int v) { runAhead = v; }},
       {"Frame delay (60 Hz)", [] { return FRAME_DELAYS; }, [] { return frameDelay; }, [](int v) { frameDelay = v; }},
       {"Audio buffer", [] { return AUDIO_BUFFERS; }, [] { return audioBuffer; }, [](int v) { audioBuffer = v; }},
-      {"Display", [] { return DISPLAY_MODES; }, [] { return displayMode; }, [](int v) { displayMode = v; gfx::setHighRefresh(v == 1); }},
+      {"Display", [] { return DISPLAY_MODES; }, [] { return displayMode; }, [](int v) { displayMode = v; applyDisplayMode(); }},
+      {"Motion", beamChoices, beamGet, beamSet},
       {"Rewind", [] { return REWIND_MODES; }, [] { return rewindMode; }, [](int v) { rewindMode = v; }},
       {"Rewind speed", [] { return REWIND_SPEEDS; }, [] { return rewindSpeed; }, [](int v) { rewindSpeed = v; }},
       {"Fast-forward", [] { return FF_MODES; }, [] { return ffMode; }, [](int v) { ffMode = v; }},
@@ -1656,7 +1726,7 @@ static const vector<string> SETTINGS_CATS = {"Emulation", "Picture", "Sound & co
 static int settingsCat = 0;  // settingsIndex -1: the cursor is on the category tabs
 static int settingsCatOf(const string& label) {
   static const vector<string> EMU = {"Core", "Run-ahead", "Rewind speed", "Fast-forward speed", "Turbo speed", "Quick-resume save", "Auto-load Quick-resume save"};
-  static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Display", "Frame delay (60 Hz)", "Palette"};
+  static const vector<string> PIC = {"Aspect", "Scale", "Overscan", "Signal", "Shader", "Brightness boost", "Curvature", "Corner radius", "Corner softness", "Vignette", "Vignette size", "Motion", "Display", "Frame delay (60 Hz)", "Palette"};
   static const vector<string> SND = {"Rewind", "Fast-forward", "Volume", "Audio filter", "Audio buffer", "Pair controllers", "Player 1 buttons", "Player 2 buttons", "Reset button mapping"};
   return contains(EMU, label) ? 0 : contains(PIC, label) ? 1 : contains(SND, label) ? 2 : 3;  // the rest: App
 }
@@ -1670,7 +1740,7 @@ static vector<SettingItem> settingsFor(int cat, bool adv) {
   if (adv && cat == 3) for (auto& it : settingsItems()) if (it.label == "Debug logging") items.push_back(it);
   if (adv && cat == 3)
     items.push_back({"Reset all settings", [] { return vector<string>{"Press {A}", "Press {A} again to confirm"}; }, [] { return resetArmed ? 1 : 0; },
-                     [](int v) { if (resetArmed) { resetArmed = false; resetAllSettings(); gfx::setHighRefresh(displayMode == 1); rebuildSettings(); settingsIndex = 0; settingsTop = 0; showToast("All settings reset to defaults"); } else resetArmed = true; }});
+                     [](int v) { if (resetArmed) { resetArmed = false; resetAllSettings(); applyDisplayMode(); rebuildSettings(); settingsIndex = 0; settingsTop = 0; showToast("All settings reset to defaults"); } else resetArmed = true; }});
   if (cat == 3) items.push_back({"Licences & credits", [] { return vector<string>{"Press {A}"}; }, [] { return 0; }, [](int) { if (settingsByA) openCredits(); }});
   if (cat == 3) items.push_back({"Version", [] { return vector<string>{"v" APP_VERSION}; }, [] { return 0; }, nullptr});  // shown, not changeable
   orderMenuItems(items, menuPriority(cat, true));
@@ -1931,6 +2001,12 @@ static bool mappedActionHeld(int player, u64 bits, int action) {
   return bit >= 0 && (bits & (1ull << bit));
 }
 
+// Whether emulation follows the clock: when the screen's measured frame time is not near the
+// paced one (a 120 Hz screen before VI2 reports it). Never at a fixed 120 Hz: there the screen
+// paces the game, and a few heavy frames (each shown a refresh late) could pull the measured time
+// out of range; following the clock then left some frames without their second refresh (BFI:
+// flicker that did not stop, as the measured time then stayed out of range).
+static bool followsClock() { return !fixed120() && fabs(tickMs - pacedMs()) > pacedMs() * 0.07; }
 static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
   double t0 = nowMs();
   if (!behindMenu) {
@@ -1960,7 +2036,7 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
 
   if (rewinding) {
     // Step back through snapshots at the selected speed, showing the last one.
-    rwAcc += REWIND_FACTOR[rewindSpeed] * ((!highRefresh() && (tickMs < 15.5 || tickMs > 18)) ? std::min(loopGapMs, 50.0) * NES_RATE / 1000 : 1);
+    rwAcc += REWIND_FACTOR[rewindSpeed] * (followsClock() ? std::min(loopGapMs, 50.0) * gameRate() / 1000 : 1);
     int steps = std::min((int)rwAcc, rewindCount); rwAcc -= (int)rwAcc;
     if (steps > 0) {
       rewindHead = (rewindHead - steps + REWIND_CAP) % REWIND_CAP; rewindCount -= steps;
@@ -1978,24 +2054,19 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
     return;
   }
 
-  // How many NES frames this refresh: one at 60 Hz (locked to the display, audio
-  // stretched by the rate difference); by the clock at 120 Hz / VRR.
-  // At 120 Hz / VRR the display does not tick at the NES rate, so emulation
-  // follows the clock: the exact time since the previous refresh (no
-  // smoothing; with VRR long and short refreshes alternate and a smoothed
-  // average ran games too fast).
-  // 120 Hz / VRR: the main loop already waits for each NES frame's time slot
-  // (see vrrWait), so exactly one frame per loop. A 60 Hz display that is
-  // not ticking near 60 Hz falls back to following the clock.
+  // How many NES frames this loop: one (locked to the display: one 60 Hz refresh, two at 120 Hz;
+  // audio stretched by the rate difference). A display whose frame time is not near that (a 120 Hz
+  // screen before VI2 reports it) falls back to following the clock.
   int due = 1;
-  bool hz120 = !highRefresh() && (tickMs < 15.5 || tickMs > 18);
+  bool hz120 = followsClock();
+  { static bool was = false; if (hz120 != was) { was = hz120; record("pacing: %s (frame time %.2f ms)", hz120 ? "following the clock" : "by the screen", tickMs); } }
   if (hz120) {
-    emuAcc += std::min(loopGapMs, 50.0) * NES_RATE / 1000;
+    emuAcc += std::min(loopGapMs, 50.0) * gameRate() / 1000;
     due = (int)emuAcc; emuAcc -= due;
     if (due > 3) { due = 3; emuAcc = 0; }
   }
   if (fastForward) {
-    ffAcc += FF_FACTOR[ffSpeed] * (hz120 ? std::min(loopGapMs, 50.0) * NES_RATE / 1000 : 1);  // per shown frame
+    ffAcc += FF_FACTOR[ffSpeed] * (hz120 ? std::min(loopGapMs, 50.0) * gameRate() / 1000 : 1);  // per shown frame
     due = (int)ffAcc; ffAcc -= due;
   }
   if (due <= 0) { workMs += nowMs() - t0; return; }
@@ -2027,7 +2098,8 @@ static void runFrame(u64 bits, u64 bits2, bool behindMenu) {
     pendEma += (audio::queuedFrames() - pendEma) * 0.05;
     double err = (target - pendEma) / target;
     audioInteg = std::max(-0.004, std::min(0.004, audioInteg + err * 0.00002));
-    double base = (hz120 || highRefresh()) ? 1.0 : NES_RATE / std::max(59.5, std::min(60.5, 1000.0 / tickMs));
+    const double shownHz = 1000.0 / pacedMs();
+    double base = hz120 ? 1.0 : gameRate() / std::max(shownHz * 0.99, std::min(shownHz * 1.01, 1000.0 / tickMs));
     double r = base * (1 + std::max(-0.005, std::min(0.005, err * 0.004 + audioInteg)));
     if (++ratioTicks >= 4) { ratioTicks = 0; setAudioRatio(round(r * 1e5) / 1e5); }
     // Ran dry (a long stall): refill with a little silence instead of crackling.
@@ -2065,16 +2137,19 @@ static void updateStats(double t) {
   double secs = (t - statsAt) / 1000, avg, low;
   videoFps(avg, low);
   char buf[200];
-  if (statsLevel == 1) snprintf(buf, sizeof buf, "%.1f fps", avg);
+  // The same as SW2PS2: the game's frame rate, then the load and the display (the details go to the log).
+  if (statsLevel == 1) snprintf(buf, sizeof buf, "%.0f fps", emuCount / secs);
   else {
     double cpu = coreLoad(), gpu = gfx::gpuMs();
     char cpuS[24], gpuS[24];
     if (cpu >= 0) snprintf(cpuS, sizeof cpuS, "%d%%", (int)lround(cpu * 100)); else snprintf(cpuS, sizeof cpuS, "%d%%", (int)lround(100 * workMs / (t - statsAt)));
     if (gpu >= 0) snprintf(gpuS, sizeof gpuS, "%d%% (%.1f ms)", (int)lround(100 * gpu / tickMs), gpu); else snprintf(gpuS, sizeof gpuS, "n/a");
-    snprintf(buf, sizeof buf, "Emu %.1f fps   Video avg %.1f fps   1%% low %.1f fps   CPU %s   GPU %s   %s", emuCount / secs, avg, low, cpuS, gpuS, dispLabel().c_str());
+    snprintf(buf, sizeof buf, "Game %.0f fps   CPU %s   GPU %s   %s", emuCount / secs, cpuS, gpuS, dispLabel().c_str());
   }
-  if (sessionLog < 120) { sessionLog++; record("t%d %s | wait %.2f block %.2f emu %.2f draw %.2f swap %.2f ms, audio q %.0f ms ratio %.4f", sessionLog, buf,
-                                               phase[0] / phaseN, phase[1] / phaseN, phase[2] / phaseN, phase[3] / phaseN, phase[4] / phaseN, pendEma / 48.0, audioRatio); }
+  char detail[120];
+  snprintf(detail, sizeof detail, "emu %.1f fps, video avg %.1f fps, 1%% low %.1f fps", emuCount / secs, avg, low);
+  if (sessionLog < 120) { sessionLog++; record("t%d %s | %s | wait %.2f block %.2f emu %.2f draw %.2f swap %.2f ms, delay %.1f ms, audio q %.0f ms ratio %.4f", sessionLog, buf, detail,
+                                               phase[0] / phaseN, phase[1] / phaseN, phase[2] / phaseN, phase[3] / phaseN, phase[4] / phaseN, (double)FRAME_DELAY_MS[frameDelay], pendEma / 48.0, audioRatio); }
   for (double& x : phase) x = 0; phaseN = 0;
   swapAcc = waitAcc = swapMax = 0; swapN = 0;
   statsText = buf;
@@ -2485,7 +2560,9 @@ int main(int argc, char** argv) {
   record("SW2NES %s", APP_VERSION);
 
   string error;
+  nwindowSetVrr(nwindowGetDefault(), false);  // declined before the window's layer opens
   if (!gfx::init(error)) { record("gfx: %s", error.c_str()); if (logFile) fclose(logFile); romfsExit(); return 1; }
+  declareVrr(false);  // before the first frame is shown
   string audioError;
   bool sound = audio::init(audioError);
   if (!sound) record("audio: %s", audioError.c_str());
@@ -2503,6 +2580,7 @@ int main(int argc, char** argv) {
     string slog;
     int n = gfx::loadShaders(SHADER_FILES, slog);
     record("gpu timer: %s", gfx::gpuTimerAvailable() ? "yes" : "no");
+    record("anisotropic filtering: %.0fx", gfx::textureAnisotropy());
   record("shaders: %d/%d compiled%s%s", n, (int)SHADER_FILES.size(), slog.empty() ? "" : " - ", slog.c_str());
   }
   graphImage = gfx::imageCreate(GRAPH_W, GRAPH_H);
@@ -2519,7 +2597,7 @@ int main(int argc, char** argv) {
   padUpdate(&pad1);
   lastBits = padGetButtons(&pad1);  // ignore the A press that launched the app
 
-  gfx::setHighRefresh(displayMode == 1);
+  applyDisplayMode();
 
   while (appletMainLoop() && !quitApp) {
     // Order for low latency: wait for the previous frame, start this frame
@@ -2533,16 +2611,8 @@ int main(int argc, char** argv) {
     bool gameView = running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots");
     gfx::beginFrame(gameView ? gfx::Color{0, 0, 0, 1} : col(C_BG));
     double tc = nowMs();
-    // 120 Hz / VRR: present once per NES frame (60.0988 Hz) on a clock, so a
-    // VRR screen refreshes exactly with the game (even frame times, no audio
-    // stretch); input is read right after the wait (late, like frame delay).
-    if (highRefresh() && running && (mode == "running" || (mode == "menu" && !pauseInMenu))) {
-      double period = 1000.0 / NES_RATE, tnow = nowMs();
-      if (!vrrNext || tnow - vrrNext > period * 2) vrrNext = tnow;  // start or resync after a stall
-      while (nowMs() < vrrNext - 0.25) svcSleepThread(250000);
-      vrrNext += period;
-    } else vrrNext = 0;
-    if (mode == "running" && !highRefresh() && FRAME_DELAY_MS[frameDelay] && tickMs > 12) {
+    // Frame delay: 60 Hz only (at 120 Hz there is half a frame's time to the next refresh).
+    if (mode == "running" && !fixed120() && FRAME_DELAY_MS[frameDelay] && tickMs > 12) {
       double until = tc + FRAME_DELAY_MS[frameDelay];
       while (nowMs() < until) svcSleepThread(200000);
     }
@@ -2551,9 +2621,21 @@ int main(int argc, char** argv) {
     for (PadState* p : {&pad1, &pad2})
       if (padIsConnected(p)) { const u32 st = padGetStyleSet(p); if (st == HidNpadStyleTag_NpadJoyLeft || st == HidNpadStyleTag_NpadJoyRight) singleJoyConConnected = true; }
     u64 bits = padGetButtons(&pad1), bits2 = padGetButtons(&pad2);
+    {  // the right stick's left-right turns the box art (not with a single Joy-Con: its stick moves the cursor)
+      const HidAnalogStickState r1 = padGetStickPos(&pad1, 1), r2 = padGetStickPos(&pad2, 1);
+      const HidAnalogStickState& r = abs(r2.x) + abs(r2.y) > abs(r1.x) + abs(r1.y) ? r2 : r1;
+      artStickX = singleJoyConConnected ? 0 : std::max(-1.0f, std::min(1.0f, r.x / (float)JOYSTICK_MAX));
+      artStickY = singleJoyConConnected ? 0 : std::max(-1.0f, std::min(1.0f, r.y / (float)JOYSTICK_MAX));
+    }
     touchUpdate();
     frameDrawn = false;
-    if (mode == "running") runFrame(bits, bits2, false);
+    // Buttons still held from a menu (the A that chose Resume or Quit game, the one that started the
+    // game) do not reach the game until they are let go.
+    static u64 heldFromMenu = 0, heldFromMenu2 = 0; static bool wasRunning = false;
+    if (mode == "running" && !wasRunning) { heldFromMenu = bits; heldFromMenu2 = bits2; }
+    heldFromMenu &= bits; heldFromMenu2 &= bits2;
+    wasRunning = mode == "running";
+    if (mode == "running") runFrame(bits & ~heldFromMenu, bits2 & ~heldFromMenu2, false);
     else {
       if (mode == "menu" && running && !pauseInMenu) runFrame(0, 0, true);
       handleUi(uiBits(&pad1, bits) | uiBits(&pad2, bits2));  // both players' controllers drive the menus
@@ -2584,31 +2666,44 @@ int main(int argc, char** argv) {
     if (toastUntil && t > toastUntil) toastUntil = 0;
     if (hintUntil && t > hintUntil) hintUntil = 0;
     if (gameView != (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots"))) gfx::beginFrame(running ? gfx::Color{0, 0, 0, 1} : col(C_BG));
-    if (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots")) {
-      drawGame(mode != "running");
-      if (mode == "menu" || (mode == "running" && menuFade.alpha() > 0)) {  // (closed: it fades out over the game)
-        const size_t h0 = hits.size();
-        gfx::opacity = menuFade.alpha(); drawMenu(); gfx::opacity = 1;
-        if (mode != "menu") hits.resize(h0);  // (its touch targets went with it)
-      }
-      if (mode == "remap") { drawMenuBackdrop(); drawRemap(); }
-      if (mode == "ggedit") drawCodeEditor();
-    } else if (updateScreen && (mode == "updating" || mode == "message")) drawBrowser();  // the update's boxes: over the game list
-    else if (mode == "settings") { drawBrowser(); drawSettingsFaded(); }  // (the game list behind, blurred and dark)
-    else if (mode == "credits") drawCredits();
-    else if (mode == "remap") drawRemap();
-    else if (mode == "folders") drawFolderPicker();
-    else { drawBrowser(); if (mode == "browser" && settingsFade.alpha() > 0) drawSettingsFaded(); }  // (closed: it fades out)
-    if (mode == "message") drawMessage();
-    if (mode == "updating") drawUpdating();
-    if (mode == "continue") drawContinue();
-    if (mode == "stateslots") drawStateSlots();
-    if (running && mode == "running" && (rewinding || fastForward)) {
-      string tag = rewinding ? (rewindCount ? "<< Rewind" : "<< Rewind (start)") : ">> " + FF_SPEEDS[ffSpeed];
-      float w = gfx::textWidth(tag, 22, gfx::BOLD) + 28;
-      gfx::rect(gfx::UI_W - 16 - w, 12, w, 40, gfx::Color{0, 0, 0, 0.6f}, 8);
-      textMid(tag, gfx::UI_W - 16 - w + 14, 12, 40, 22, col(C_TEXT), gfx::BOLD);
+    // Motion: while a game plays at 120 Hz (not under the menu or its fade, nor for a screenshot), a
+    // new frame's two refreshes are CRT glow (beamOn) or an in-between frame and the frame (interpOn).
+    const bool motionOn = beamMode > 0 && motionReady() && mode == "running" && menuFade.alpha() <= 0 && !captureRequested;
+    const bool interpOn = motionOn && beamMode == 4, beamOn = motionOn && frameDrawn && !interpOn;
+    const bool beamLcd = beamMode == 1 || !docked(), beamBfi = beamMode == 3 && !beamLcd;
+    if (picture) {
+      if (interpOn) gfx::pictureSetInterp(picture, frameDrawn ? 0 : 1);  // (no new frame: the last one, kept as the previous)
+      else gfx::pictureSetBeam(picture, beamOn ? 2 : 1, 0, beamLcd, beamBfi);
     }
+    // The picture and everything over it (drawn again for the second refresh at 120 Hz).
+    auto drawScene = [&] {
+      if (running && (mode == "running" || mode == "menu" || mode == "ggedit" || mode == "remap" || mode == "message" || mode == "stateslots")) {
+        drawGame(mode != "running");
+        if (mode == "menu" || (mode == "running" && menuFade.alpha() > 0)) {  // (closed: it fades out over the game)
+          const size_t h0 = hits.size();
+          gfx::opacity = menuFade.alpha(); drawMenu(); gfx::opacity = 1;
+          if (mode != "menu") hits.resize(h0);  // (its touch targets went with it)
+        }
+        if (mode == "remap") { drawMenuBackdrop(); drawRemap(); }
+        if (mode == "ggedit") drawCodeEditor();
+      } else if (updateScreen && (mode == "updating" || mode == "message")) drawBrowser();  // the update's boxes: over the game list
+      else if (mode == "settings") { drawBrowser(); drawSettingsFaded(); }  // (the game list behind, blurred and dark)
+      else if (mode == "credits") drawCredits();
+      else if (mode == "remap") drawRemap();
+      else if (mode == "folders") drawFolderPicker();
+      else { drawBrowser(); if (mode == "browser" && settingsFade.alpha() > 0) drawSettingsFaded(); }  // (closed: it fades out)
+      if (mode == "message") drawMessage();
+      if (mode == "updating") drawUpdating();
+      if (mode == "continue") drawContinue();
+      if (mode == "stateslots") drawStateSlots();
+      if (running && mode == "running" && (rewinding || fastForward)) {
+        string tag = rewinding ? (rewindCount ? "<< Rewind" : "<< Rewind (start)") : ">> " + FF_SPEEDS[ffSpeed];
+        float w = gfx::textWidth(tag, 22, gfx::BOLD) + 28;
+        gfx::rect(gfx::UI_W - 16 - w, 12, w, 40, gfx::Color{0, 0, 0, 0.6f}, 8);
+        textMid(tag, gfx::UI_W - 16 - w + 14, 12, 40, 22, col(C_TEXT), gfx::BOLD);
+      }
+    };
+    drawScene();
     if (captureRequested && mode == "running") {
       captureRequested = false;
       char name[64]; time_t tt = time(nullptr); struct tm lt = *localtime(&tt);
@@ -2622,20 +2717,71 @@ int main(int argc, char** argv) {
     drawToast();
     drawFade();  // (over everything)
     double td = nowMs();
+    // A 50 Hz game with VRR: the screen refreshes when a frame arrives, so the frame is finished
+    // first (the GPU's own finishing time varies by up to ~1.5 ms) and then presented at its exact
+    // 50 Hz time, slept for and the last half millisecond waited out precisely.
+    if (palGame() && dispVrr && (mode == "running" || (mode == "menu" && !pauseInMenu))) {
+      const double period = 1000.0 / PAL_RATE;
+      gfx::finishDrawing();
+      double tnow = nowMs();
+      if (!palNext || tnow - palNext > period || palNext - tnow > period * 2) palNext = tnow;  // start, or resync after a stall
+      while (nowMs() < palNext - 0.6) svcSleepThread(300000);
+      while (nowMs() < palNext) {}
+      palNext += period;
+    } else palNext = 0;
+    // Motion at a fixed 120 Hz: each refresh is finished drawing before it is sent, and the frame goes
+    // out a fixed time after the wait (which ends just after a refresh). With little to draw (NES) the
+    // GPU runs slowly, and a refresh sent unfinished was now and then not ready in time: with BFI the
+    // picture stayed lit, or dark, for two refreshes, and flickered.
+    if (frameDrawn && fixed120() && motionOn) {
+      gfx::finishDrawing();
+      const double at = tb + MOTION_SEND_MS;
+      while (nowMs() < at - 0.6) svcSleepThread(300000);
+      while (nowMs() < at) {}
+    }
     gfx::endFrame(frameQueue);
     double te = nowMs();
+    // 120 Hz: a new NES frame is shown for a second refresh too (the next loop then waits for
+    // that one, so the game runs at the screen's 60.0 Hz); with the beam simulator, its second refresh.
+    bool secondShown = false;
+    if (frameDrawn && (fixed120() || motionOn)) {  // (a 50 Hz game with VRR: BFI or Framegen)
+      secondShown = true;
+      gfx::beginFrame(gfx::Color{0, 0, 0, 1});
+      hits.clear();
+      if (beamOn) gfx::pictureSetBeam(picture, 2, 1, beamLcd, beamBfi);
+      if (interpOn) gfx::pictureSetInterp(picture, 1);
+      drawScene(); drawToast(); drawFade();
+      if (motionOn) gfx::finishDrawing();  // (see above)
+      gfx::endFrame(frameQueue);
+    }
+    {  // Debug log, with Motion on in a game: once a second, how its refreshes went
+      static double motAt = 0, motMax = 0, motPrev = 0; static int motLoops = 0, motDrawn = 0, motSecond = 0, motBeam = 0;
+      const double tn = nowMs();
+      if (motPrev) motMax = std::max(motMax, tn - motPrev);
+      motPrev = tn; motLoops++; motDrawn += frameDrawn; motSecond += secondShown; motBeam += beamOn;
+      if (tn - motAt >= 1000) {
+        if (logFile && beamMode > 0 && running && mode == "running")
+          record("motion %d: %d loops, %d frames, %d second refreshes, %d beam/BFI, longest loop %.1f ms; screen %u Hz, VRR %s, fixed 120 %s, on %s",
+                 beamMode, motLoops, motDrawn, motSecond, motBeam, motMax, dispHz, dispVrr ? "on" : "off", fixed120() ? "yes" : "no", motionOn ? "yes" : "no");
+        motAt = tn; motMax = 0; motLoops = motDrawn = motSecond = motBeam = 0;
+      }
+    }
     fadeStep();  // (black on screen: start or quit the game now)
     phase[0] += tb - ta; phase[1] += tc - tb; phase[2] += t - tc; phase[3] += td - t; phase[4] += te - td; phaseN++;
 
     double after = nowMs();
-    double lastGapForFree = lastSwap ? after - lastSwap : 0;
     if (lastSwap) {
       double gap = after - lastSwap;
-      if (gap > 5 && gap < 21) tickMs += (gap - tickMs) * 0.01;
-      if (frameDrawn) { noteShown(after); if (statsLevel == 3 && shownCount >= 2) drawGraph(gap); }
-    } else if (frameDrawn) noteShown(after);
+      if (gap > 5 && gap < 26 && (frameDrawn || displayMode == 0)) tickMs += (gap - tickMs) * 0.01;  // (120 Hz: per game frame, not the menus' refreshes)
+    }
     lastSwap = after;
-    if (!vrrNext && lastGapForFree > 3 && lastGapForFree < 40) freeTickMs = freeTickMs ? freeTickMs + (lastGapForFree - freeTickMs) * 0.05 : lastGapForFree;
+    // When the frame was shown, for the graph and fps: the wait for the previous frame ends on a
+    // refresh, so its end is the honest time; it does not move with how long emulation took.
+    if (frameDrawn) {
+      double shownAt = palNext ? te : tb;  // (a 50 Hz game with VRR: presented at its deadline)
+      if (lastShownAt && statsLevel == 3) drawGraph(shownAt - lastShownAt);
+      noteShown(shownAt); lastShownAt = shownAt;
+    }
     pollDisplay(after);
     if (running && (mode == "running" || (mode == "menu" && !pauseInMenu))) playAccumSec += std::min(loopGapMs, 100.0) / 1000.0;
     if (running && after - playSavedAt >= 300000) { playSavedAt = after; flushPlaytime(running->name); }
