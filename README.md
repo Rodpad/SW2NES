@@ -44,16 +44,17 @@ app's file cannot be replaced.)
   press; with details downloaded, the list shows each game's proper title
 - Nestopia UE or QuickNES core, switchable in Settings
 - Low input latency: one frame in flight, run-ahead (1–2 frames), frame delay at 60 Hz
-- 120 Hz where the screen supports it (the Switch 2 screen, 120 Hz TVs), otherwise 60 Hz: each frame
-  shown for two refreshes, so frame times are perfectly even
+- 120 Hz / VRR on the Switch 2 screen, where the game is shown at the NES's own
+  60.1 Hz rate (the display mode is read from the system; 60 Hz elsewhere)
 - Rewind (hold ZL) and fast-forward (hold or toggle ZR)
 - GPU shaders: CRT-Royale (lite), CRT-Geom, CRT-Lottes, CRT-Easymode, CRT-Aperture,
   zfast CRT, LCD grid, Scale2x, sharp bilinear, bilinear
 - NTSC signal simulation (composite, composite with dot crawl, S-Video)
 - Curvature (Very light to Strong), rounded corners with soft edges, vignette and brightness boost
-- Motion (at 120 Hz): CRT beam simulator (LCD or OLED), each frame shown as two refreshes of a rolling,
-  CRT-like scan for sharper motion at the same brightness; or framegen, an in-between frame from each
-  part of the picture's motion for smoother 120 fps movement (the frame itself one refresh later)
+- Motion at fixed 120 Hz: Framegen, LCD or OLED beam simulation, and docked black frame insertion.
+  With Motion off, the 120 Hz / VRR setting uses the original single presentation per game frame.
+  With BFI at 8:7 or 4:3, zfast CRT is applied before correcting the picture's aspect ratio.
+  BFI uses a near-black refresh with zfast CRT or CRT-Royale at these ratios to avoid flicker.
 - Aspect ratio (1:1, 8:7, 4:3, Stretch), integer or fit scaling, overscan
 - Colour palettes, volume and audio filter
 - 4 save-state slots per game, battery saves, and a Quick-resume save made when you quit (which can load by itself next time)
