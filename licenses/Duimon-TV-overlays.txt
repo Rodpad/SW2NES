@@ -1,0 +1,23 @@
+Community TV and console overlays by Duimon
+
+Source: https://github.com/Duimon/Retroarch-Overlays
+Original files are distributed unchanged, renamed as follows:
+03: Logo/TV/TV3.png
+07: Logo/TV/TV7.png
+11-13: No_Curvature/logo/TV1.png through TV3.png
+14-16: No_Curvature/night/TV1.png through TV3.png
+19: Logo/TV/TV3_Night.png
+23: Logo/TV/TV7_Night.png
+
+Licence: Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International
+https://creativecommons.org/licenses/by-nc-nd/4.0/
+The overlays may be shared for non-commercial purposes with attribution; modified
+versions may not be distributed. No endorsement by Duimon is implied. The licence
+contains a disclaimer of warranties; see the licence link for the complete terms.
+The overlay artwork is licensed separately from the emulator code.
+
+The RetroArch Digital overlays include the RetroArch logo. RetroArch logo artwork
+is credited to the RetroArch contributors; RetroArch assets are listed under
+CC BY 4.0: https://github.com/libretro/retroarch-assets
+https://creativecommons.org/licenses/by/4.0/
+Trademark rights are separate; no endorsement by RetroArch is implied.
