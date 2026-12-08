@@ -59,7 +59,11 @@ n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["runs"])
 curl -fsS --max-time 8 -Q "DELE /switch/sw2nes/autotest.finished" "$ROOT/" >/dev/null 2>&1 || true
 curl -fsS --max-time 10 -T "$out/autotest.json" "$FTP/autotest.upload"
 curl -fsS --max-time 10 -Q "RNFR /switch/sw2nes/autotest.upload" -Q "RNTO /switch/sw2nes/autotest.json" "$ROOT/" >/dev/null
-if [ "$MODE" = bootstrap ]; then "$T/nxlink" -a "$IP" -p sw2nes/sw2nes-test-boot.nro "$NRO"; fi
+if [ "$MODE" = bootstrap ] && ! "$T/nxlink" -a "$IP" -p sw2nes/sw2nes-test-boot.nro "$NRO"; then
+  # (no request left behind: the next normal start of the test build would run it)
+  curl -fsS --max-time 8 -Q "DELE /switch/sw2nes/autotest.json" "$ROOT/" >/dev/null 2>&1 || true
+  echo "NetLoader did not answer." >&2; exit 1
+fi
 limit=$(( n * 30 + 90 )); waited=0
 while [ $waited -lt $limit ]; do
   sleep 4; waited=$((waited + 4))
