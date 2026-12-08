@@ -1,0 +1,52 @@
+{
+ "game": "Super Mario Bros 3 (U) (PRG 0).nes",
+ "slot": 99,
+ "crop": 2,
+ "signal": 0,
+ "motion": 0,
+ "stats": 0,
+ "shot": 1.0,
+ "seconds": 4,
+ "runs": [
+  {
+   "shader": 6,
+   "tvBorder": 19,
+   "curve": 2
+  },
+  {
+   "shader": 6,
+   "tvBorder": 19,
+   "curve": 0
+  },
+  {
+   "shader": 9,
+   "tvBorder": 19,
+   "curve": 2
+  },
+  {
+   "shader": 9,
+   "tvBorder": 19,
+   "curve": 0
+  },
+  {
+   "shader": 12,
+   "tvBorder": 19,
+   "curve": 2
+  },
+  {
+   "shader": 12,
+   "tvBorder": 19,
+   "curve": 0
+  },
+  {
+   "shader": 0,
+   "tvBorder": 19,
+   "curve": 2
+  },
+  {
+   "shader": 0,
+   "tvBorder": 19,
+   "curve": 0
+  }
+ ]
+}

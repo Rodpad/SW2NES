@@ -419,6 +419,8 @@ static void record(const char* fmt, ...) {
   if (!logFile) return;
   va_list ap; va_start(ap, fmt); vfprintf(logFile, fmt, ap); va_end(ap); fputc('\n', logFile); fflush(logFile);
 }
+// Automated test (autotest.json, see autoBegin): settings changed by a run stay in memory only.
+static bool autoTest = false;
 
 /* ---------------- Files ---------------- */
 static bool readFile(const string& path, vector<uint8_t>& out, long limit = 4 * 1024 * 1024) {
@@ -559,6 +561,7 @@ static Json settingsJson(const GameVals& g) {
 }
 static void saveSettings() {
   tvBorderDirty = false;
+  if (autoTest) return;  // a test run leaves the player's settings alone
   GameVals g = running && running->perGame ? running->globalVals : gameValues();
   if (running && running->perGame && !writeText(running->base + ".settings.json", gameJson(gameValues()).dump())) record("Game settings save failed");
   if (!writeText(SETTINGS(), settingsJson(g).dump())) record("Settings save failed");
@@ -746,6 +749,7 @@ static string playLabel(const string& name) {
   return h == 1 ? "1 hour" : std::to_string(h) + " hours";
 }
 static void flushPlaytime(const string& name) {
+  if (autoTest) { playAccumSec = 0; return; }
   if (playAccumSec <= 0 || name.empty()) return;
   playtime.set(name, Json::number(round(playSeconds(name) + playAccumSec)));
   playAccumSec = 0;
@@ -1365,7 +1369,7 @@ static void startGame(const Rom& rom) {
 }
 // Quick-resume save: the game as it is, saved as the Resume state with its preview, when it is quit.
 static void saveResumeState() {
-  if (!resumeOnQuit || !running) return;
+  if (!resumeOnQuit || !running || autoTest) return;
   const string path = statePath(RESUME_SLOT), png = path + ".png";
   remove(png.c_str());  // (an old image must never describe a new state)
   gfx::beginFrame(gfx::Color{0, 0, 0, 1});  // the preview: the last frame without effects, never shown
@@ -1520,6 +1524,7 @@ static const vector<string> MENU_CATS = {"Game", "Emulation", "Picture", "Effect
 static int menuCat = 0;  // menuIndex -1: the cursor is on the category tabs
 static void showMenuItems(const string& title, const vector<MenuItem>& items) { menuItems = items; menuTitle = title; menuIndex = 0; menuTop = 0; menuHasTabs = false; }
 static bool captureRequested = false;
+static string captureName;  // (tests: the file name, else the time)
 static void closeMenu() { if (tvBorderDirty) saveSettings(); if (running) { mode = "running"; if (pauseInMenu) resetClock(); } }
 static void pictureChanged() { fitPicture(); applyCrt(); saveSettings(); }
 static void borderPictureChanged() { fitPicture(); applyCrt(); tvBorderDirty = true; }
@@ -2723,6 +2728,162 @@ static void pollUpdater() {
 }
 
 static PanelFade menuFade, settingsFade, cycleFade;  // (fade.inc)
+
+/* ---------------- Automated test ---------------- */
+// /switch/sw2nes/autotest.json = {"testId": "...", "game": "<ROM file name>", "slot": 99, "agent": true,
+//   "nro": "<file in /switch/sw2nes>", "runs": [{"shader": 3, "tvBorder": 19, "curve": 2, "shot": 1.0, "seconds": 4}, ...]}.
+// Each run reloads the save state in "slot", applies its picture settings (in memory only; "curve" and the
+// other effects after the border's own), takes a screenshot "shot" seconds later (screenshots/test-<id>-runN.png)
+// and then measures the GPU time and frame pacing for "seconds". Results go to log.txt. "agent": true then
+// waits for the next autotest.json; one naming another "nro" starts that build in this one's place.
+static bool autoAgent = false, autoWaiting = false;
+static Json autoJson;
+static int autoRun = 0, autoStage = 0;
+static double autoStageAt = 0, autoPollAt = 0, autoGpuSum = 0, autoGpuMax = 0, autoGapMax = 0, autoLastAt = 0;
+static int autoGpuN = 0, autoFrames = 0, autoLate = 0;
+static unsigned autoHeartbeat = 0;
+static string autoId() { const Json* t = autoJson.get("testId"); return t && t->isStr() ? t->s : string("test"); }
+static double autoNum(const Json& r, const char* k, double d) {
+  const Json* x = r.get(k); if (!x) x = autoJson.get(k);
+  return x && x->isNum() ? x->n : d;
+}
+static const Json* autoRunJson() {
+  const Json* runs = autoJson.get("runs");
+  return runs && runs->isArr() && autoRun < (int)runs->a.size() ? &runs->a[autoRun] : nullptr;
+}
+static bool autoStartRun() {
+  const Json* r = autoRunJson();
+  if (!r) return false;
+  if (!running) {
+    const Json* g = autoJson.get("game");
+    const string want = g && g->isStr() ? g->s : "";
+    const Rom* rom = nullptr;
+    for (const Rom& x : allRoms) if (x.name == want) { rom = &x; break; }
+    if (!rom) for (const Rom& x : allRoms) if (!want.empty() && x.name.find(want) != string::npos) { rom = &x; break; }
+    if (!rom) { record("autotest: game '%s' NOT FOUND", want.c_str()); return false; }
+    startGame(*rom);
+    if (!running) { record("autotest: the game did not start: %s", messageText.c_str()); return false; }
+  }
+  mode = "running";
+  auto pickNum = [&](const char* k, int cur, int n) { const int v = (int)autoNum(*r, k, cur); return v >= 0 && v < n ? v : cur; };
+  shader = pickNum("shader", shader, (int)SHADERS.size());
+  signalMode = pickNum("signal", signalMode, (int)SIGNALS.size());
+  cropMode = pickNum("crop", cropMode, (int)CROPS.size());
+  aspectMode = pickNum("aspect", aspectMode, (int)ASPECTS.size());
+  scaleMode = pickNum("scale", scaleMode, (int)SCALES.size());
+  motionMode = pickNum("motion", motionMode, (int)MotionCount);
+  statsLevel = pickNum("stats", statsLevel, (int)STATS_LEVELS.size());
+  boost = pickNum("boost", boost, (int)BOOSTS.size());
+  selectTvBorder(pickNum("tvBorder", tvBorder, (int)TV_BORDERS.size()));
+  autoStage = 0; autoStageAt = nowMs();
+  record("autotest: run %d: %s", autoRun, r->dump().c_str());
+  return true;
+}
+static void autoFinish() {
+  record("autotest: all done");
+  if (logFile) { fclose(logFile); logFile = nullptr; }
+  writeText(string(DATA_DIR) + "/autotest.finished", "done " + autoId() + "\n");
+  if (autoAgent) { autoWaiting = true; autoPollAt = 0; } else quitApp = true;
+}
+// Called once a frame (after drawing) while a test runs.
+static void autoStep(double t) {
+  const Json* r = autoRunJson();
+  if (!r || !running) { autoFinish(); return; }
+  if (autoStage == 0) {  // the border (and its own effects) first, then the run's effects on top
+    if (requestedTvBorder() != tvBorder && t - autoStageAt < 15000) return;
+    auto pickNum = [&](const char* k, int cur, int n) { const int v = (int)autoNum(*r, k, cur); return v >= 0 && v < n ? v : cur; };
+    curvature = pickNum("curve", curvature, (int)CURVATURES.size());
+    cornerRadius = pickNum("corner", cornerRadius, (int)CORNER_RADII.size());
+    vignette = pickNum("vignette", vignette, (int)VIGNETTES.size());
+    fitPicture(); crtKey.clear(); applyCrt();
+    const int slot = (int)autoNum(*r, "slot", 0);
+    if (slot) loadState(true, slot);
+    hintUntil = 0; toastUntil = 0;
+    record("autotest: picture shader %s, border %d, curve %s, crop %s, signal %s, rect %dx%d at %d,%d", SHADERS[shader].c_str(), tvBorder, CURVATURES[curvature].c_str(),
+           CROPS[cropMode].c_str(), SIGNALS[signalMode].c_str(), picW, picH, picX, picY);
+    // "menuShot": true takes it as a player does: the in-game menu's Save screenshot (it must not show the menu).
+    if (const Json* ms = r->get("menuShot"); ms && ms->isBool() && ms->b) openMenu();
+    autoStage = 1; autoStageAt = t;
+  } else if (autoStage == 1) {  // the screenshot, a fixed time after the state loaded
+    if (t - autoStageAt < autoNum(*r, "shot", 1.0) * 1000) return;
+    char nm[96]; snprintf(nm, sizeof nm, "test-%s-run%02d", autoId().c_str(), autoRun);
+    hintUntil = 0; toastUntil = 0;
+    if (mode == "menu") closeMenu();
+    captureName = nm; captureRequested = true;
+    autoStage = 2; autoStageAt = t; autoLastAt = t; autoGapMax = 0;
+  } else if (autoStage == 2) {  // (the longest frame gap while the screenshot is taken and written)
+    autoGapMax = std::max(autoGapMax, t - autoLastAt); autoLastAt = t;
+    if (captureRequested || gfx::screenshotBusy()) return;
+    record("autotest: run %d screenshot written after %.0f ms, longest frame gap meanwhile %.1f ms", autoRun, t - autoStageAt, autoGapMax);
+    toastUntil = 0;
+    autoGpuSum = autoGpuMax = autoGapMax = 0; autoGpuN = autoFrames = autoLate = 0; autoLastAt = 0;
+    autoStage = 3; autoStageAt = t;
+  } else if (autoStage == 3) {  // measure
+    if (t - autoStageAt < 1000) return;  // (the screenshot's read-back settles out of the smoothed GPU time first)
+    const double g = gfx::gpuMs();
+    if (g >= 0) { autoGpuSum += g; autoGpuN++; autoGpuMax = std::max(autoGpuMax, g); }
+    if (frameDrawn) {
+      if (autoLastAt) { const double gap = t - autoLastAt; autoGapMax = std::max(autoGapMax, gap); if (gap > 1000.0 / NES_RATE * 1.5) autoLate++; }
+      autoLastAt = t; autoFrames++;
+    }
+    const double secs = autoNum(*r, "seconds", 4);
+    if (t - autoStageAt < secs * 1000 + 1000) return;
+    record("autotest: run %d result: shader %s curve %s | GPU avg %.3f ms max %.3f ms | game frames %d in %.1f s (%.2f fps), late %d, longest gap %.1f ms",
+           autoRun, SHADERS[shader].c_str(), CURVATURES[curvature].c_str(), autoGpuN ? autoGpuSum / autoGpuN : -1.0, autoGpuMax, autoFrames, secs,
+           autoFrames / secs, autoLate, autoGapMax);
+    record("autotest: run %d done", autoRun);
+    autoRun++;
+    if (!autoStartRun()) autoFinish();
+  }
+}
+static Result autoHandOver(const string& want) {
+  for (int i = 0; i < 40; i++) {  // (SW2Transfer can hold a new file open for a moment)
+    FILE* f = fopen(want.c_str(), "rb");
+    if (f) { const bool ok = fgetc(f) != EOF; fclose(f); if (ok) break; }
+    svcSleepThread(250000000ull);
+  }
+  return envHasNextLoad() ? envSetNextLoad(want.c_str(), ("\"" + want + "\"").c_str()) : (Result)-1;
+}
+// A test request: true when this build runs it (false: it was handed to another build, or there is none).
+static bool autoBegin(bool atStart) {
+  const string path = string(DATA_DIR) + "/autotest.json";
+  string t; Json j;
+  if (!readText(path, t) || !Json::parse(t, j) || j.type != Json::OBJ) return false;
+  const Json* nro = j.get("nro");
+  const string self = appSelfPath, name = nro && nro->isStr() ? nro->s : "", want = name.empty() ? "" : string(DATA_DIR) + "/" + name;
+  const bool other = !want.empty() && !(self.size() >= name.size() && self.compare(self.size() - name.size(), name.size(), name) == 0);
+  if (other) {
+    if (!exists(want)) { writeText(string(DATA_DIR) + "/autotest.finished", "cannot restart: requested NRO does not exist\n"); remove(path.c_str()); return false; }
+    const Result rc = autoHandOver(want);
+    if (R_SUCCEEDED(rc)) { remove((string(DATA_DIR) + "/autotest.heartbeat").c_str()); quitApp = true; return false; }
+    char rcText[16]; snprintf(rcText, sizeof rcText, "%08x", rc);
+    writeText(string(DATA_DIR) + "/autotest.finished", string("cannot restart: next-load request failed (rc ") + rcText + ")\n");
+    remove(path.c_str()); return false;
+  }
+  remove((string(DATA_DIR) + "/autotest.done.json").c_str());
+  rename(path.c_str(), (string(DATA_DIR) + "/autotest.done.json").c_str());
+  remove((string(DATA_DIR) + "/autotest.finished").c_str());
+  autoJson = std::move(j);
+  if (!logFile) openLog();
+  const Json* ag = autoJson.get("agent");
+  autoTest = true; autoAgent = ag && ag->isBool() && ag->b; autoWaiting = false; autoRun = 0;
+  // No screen dimming or auto-sleep while tests run or the agent waits (no one touches the console):
+  // reported as media playback, which the system ends with the program.
+  if (R_FAILED(appletSetMediaPlaybackState(true))) record("autotest: could not keep the screen awake");
+  record("autotest: request %s, running as '%s'%s (%s), built %s %s", autoId().c_str(), self.c_str(), autoAgent ? " (agent)" : "", atStart ? "at start" : "in place", __DATE__, __TIME__);
+  record("SW2NES %s", APP_VERSION);
+  if (!autoStartRun()) autoFinish();
+  return true;
+}
+// Waiting for the next request: a heartbeat the host can see change, and a short message on screen.
+static void autoWait() {
+  const double t = nowMs();
+  if (t >= autoPollAt) {
+    autoPollAt = t + 700;
+    writeText(string(DATA_DIR) + "/autotest.heartbeat", std::to_string(++autoHeartbeat) + " " + appSelfPath + "\n");
+    if (autoBegin(false)) return;
+  }
+}
 // Settings over the game list, blurred and dark behind, at its fade's opacity.
 static void drawSettingsFaded() {
   const size_t h0 = hits.size();
@@ -2781,8 +2942,22 @@ int main(int argc, char** argv) {
   lastBits = padGetButtons(&pad1);  // ignore the A press that launched the app
 
   applyDisplayMode();
+  autoBegin(true);  // (a test request: see autoBegin)
 
   while (appletMainLoop() && !quitApp) {
+    if (autoWaiting) {
+      autoWait();
+      if (quitApp) break;
+      if (autoWaiting) {
+        padUpdate(&pad1);
+        if (padGetButtons(&pad1) & HidNpadButton_Plus) break;
+        gfx::beginFrame(col(C_BG));
+        gfx::text("SW2NES tests complete", 60, 60, 34, col(C_TEXT), gfx::BOLD);
+        gfx::text("Waiting for another test request. Press + to exit.", 60, 120, 22, col(C_DIM));
+        gfx::endFrame(0);
+        continue;
+      }
+    }
     // Order for low latency: wait for the previous frame, start this frame
     // (the display wait happens here), optional frame delay, THEN read input
     // and emulate, so the picture shows input read as late as possible.
@@ -2902,11 +3077,15 @@ int main(int argc, char** argv) {
         textMid(tag, gfx::UI_W - 16 - w + 14, 12, 40, 22, col(C_TEXT), gfx::BOLD);
       }
     };
+    // Save screenshot: only once the in-game and cycle menus have fully faded out,
+    // so the capture shows the game alone (checked before drawing this frame).
+    const bool overlaysGone = menuFade.alpha() <= 0 && cycleFade.alpha() <= 0;
     drawScene();
-    if (captureRequested && mode == "running") {
+    if (captureRequested && mode == "running" && overlaysGone) {
       captureRequested = false;
       char name[64]; time_t tt = time(nullptr); struct tm lt = *localtime(&tt);
       snprintf(name, sizeof name, "%04d%02d%02d-%02d%02d%02d.png", lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+      if (!captureName.empty()) { snprintf(name, sizeof name, "%s.png", captureName.c_str()); captureName.clear(); }
       string dir = string(DATA_DIR) + "/screenshots";
       mkdir(dir.c_str(), 0777);
       bool ok = gfx::screenshot((dir + "/" + name).c_str());
@@ -2934,6 +3113,7 @@ int main(int argc, char** argv) {
       gfx::endFrame(frameQueue);
     }
     fadeStep();  // (black on screen: start or quit the game now)
+    if (autoTest && !autoWaiting) autoStep(nowMs());
     phase[0] += tb - ta; phase[1] += tc - tb; phase[2] += t - tc; phase[3] += td - t; phase[4] += te - td; phaseN++;
 
     double after = nowMs();
@@ -2953,6 +3133,7 @@ int main(int argc, char** argv) {
   }
 
   if (running) quitGame();
+  if (autoAgent) remove((string(DATA_DIR) + "/autotest.heartbeat").c_str());
   coverLoaderStop();  // the cover decoding thread ends too
   updater::stop();  // a check or download in progress: cancelled, its thread ended
   boxart::stop();  // a download in progress: cancelled, its thread ended before the program is (its game is redone next time)
