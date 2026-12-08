@@ -147,13 +147,15 @@ static const vector<string> VIGNETTES = {"Off", "Light", "Medium", "Strong"};
 static const float VIGNETTE_STRENGTH[4] = {0, 0.3f, 0.5f, 0.75f};
 static const vector<string> VIGNETTE_SIZES = {"Small", "Medium", "Large"};
 static const float VIGNETTE_START[3] = {0.75f, 0.5f, 0.2f};  // where darkening begins (0 centre .. 1 corner)
-// GPU shaders (romfs:/shaders). "None" keeps exact pixels and the CRT styles.
+// GPU shaders (romfs:/shaders). ID 0 ("None") is no longer offered: it stair-stepped under curvature and
+// misaligned pixels at non-integer sizes, so settings that chose it load as Sharp bilinear (liveShader).
 static constexpr int ZFAST_CRT_SHADER = 6;
 static constexpr int CRT_ROYALE_SHADER = 10;
 static const vector<string> SHADERS = {"None", "Sharp bilinear", "Bilinear", "Scale2x", "CRT-Geom", "CRT-Lottes", "zfast CRT", "CRT-Easymode", "CRT-Aperture", "LCD grid", "CRT-Royale", "Scale3x", "Scale4x"};
 static const vector<string> SHADER_FILES = {"none.glsl", "sharp_bilinear.glsl", "bilinear.glsl", "scale2x.glsl", "crt_geom.glsl", "crt_lottes.glsl", "zfast_crt.glsl", "crt_easymode.glsl", "crt_aperture.glsl", "lcd_grid.glsl", "crt_royale.glsl", "scale3x.glsl", "scale4x.glsl"};
 // Group the scaling filters in the menu without changing saved shader IDs.
-static const vector<int> SHADER_ORDER = {0, 1, 2, 3, 11, 12, 4, 5, 6, 7, 8, 9, 10};
+static const vector<int> SHADER_ORDER = {1, 2, 3, 11, 12, 4, 5, 6, 7, 8, 9, 10};
+static int liveShader(int id) { return id == 0 ? 1 : id; }  // retired None -> Sharp bilinear
 static vector<string> shaderChoices() { vector<string> names; for (int id : SHADER_ORDER) names.push_back(SHADERS[id]); return names; }
 static int shaderChoice(int id) { auto i = std::find(SHADER_ORDER.begin(), SHADER_ORDER.end(), id); return i == SHADER_ORDER.end() ? 0 : (int)(i - SHADER_ORDER.begin()); }
 // Brightness boost (AutoHDR-style lift in SDR): exponent k of 1-(1-c)^k.
@@ -491,7 +493,7 @@ static void setGameValues(const GameVals& g) {
   aspectMode = g.aspect; scaleMode = g.scale; cropMode = g.crop; crtStyle = g.crt; paletteMode = g.palette;
   for (int i = 0; i < 4; i++) { faceMap[i] = g.faces[i]; faceMap2[i] = g.faces2p[i]; }
   turboRate = g.turbo; volumeLevel = g.volume; audioFilter = g.filter;
-  cornerRadius = g.corner; cornerSoftness = g.cornerSoft; vignette = g.vignette; vignetteSize = g.vignetteSize; curvature = g.curve; shader = g.shader; signalMode = g.signal; boost = g.boost; tvBorder = g.tvBorder; noBorderEffects = g.noBorder; if (std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), tvBorder) == TV_BORDER_ORDER.end()) tvBorder = 0; applyTvBorderEffects();
+  cornerRadius = g.corner; cornerSoftness = g.cornerSoft; vignette = g.vignette; vignetteSize = g.vignetteSize; curvature = g.curve; shader = liveShader(g.shader); signalMode = g.signal; boost = g.boost; tvBorder = g.tvBorder; noBorderEffects = g.noBorder; if (std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), tvBorder) == TV_BORDER_ORDER.end()) tvBorder = 0; applyTvBorderEffects();
   useDefaultsForHidden();
 }
 static void setGameValuesJson(const Json& v) {
@@ -506,7 +508,7 @@ static void setGameValuesJson(const Json& v) {
   // "curve": the index since Very light was added; "curvature": Off, Light, Medium, Strong (settings saved before it)
   if (const Json* x = v.get("curve")) curvature = pick(x, CURVATURES.size(), curvature);
   else if (const Json* x = v.get("curvature")) { const int o = pick(x, 4, -1); if (o >= 0) curvature = o ? o + 1 : 0; }
-  shader = pick(v.get("shader"), SHADERS.size(), shader);
+  shader = liveShader(pick(v.get("shader"), SHADERS.size(), shader));
   signalMode = pick(v.get("signal"), SIGNALS.size(), signalMode);
   boost = pick(v.get("boost"), BOOSTS.size(), boost);
   tvBorder = pick(v.get("tvBorder"), TV_BORDERS.size(), tvBorder);
@@ -2788,7 +2790,7 @@ static bool autoStartRun() {
   }
   mode = "running";
   auto pickNum = [&](const char* k, int cur, int n) { const int v = (int)autoNum(*r, k, cur); return v >= 0 && v < n ? v : cur; };
-  shader = pickNum("shader", shader, (int)SHADERS.size());
+  shader = liveShader(pickNum("shader", shader, (int)SHADERS.size()));
   signalMode = pickNum("signal", signalMode, (int)SIGNALS.size());
   cropMode = pickNum("crop", cropMode, (int)CROPS.size());
   aspectMode = pickNum("aspect", aspectMode, (int)ASPECTS.size());
