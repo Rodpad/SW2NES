@@ -9,7 +9,7 @@ vec3 horz(vec2 p, float off, int taps) {
   for (int k = -2; k <= 2; k++) {
     if (abs(k) > taps / 2) continue;
     float w = gaus(dst - float(k), HARD_PIX);
-    sum += toLin(fetch(ivec2(x + k, int(y)))) * w; wsum += w;
+    sum += toLin(fetchLine(x + k, y)) * w; wsum += w;
   }
   return sum / wsum;
 }
@@ -20,7 +20,12 @@ vec3 mask(vec2 pw) {
   return m;
 }
 vec3 shade(vec2 f, vec2 pw) {
-  vec2 p = f * src;
+  vec2 p = vec2(f.x * src.x, f.y * consoleLines());  // y in console lines
   vec3 c = horz(p, -1.0, 3) * scan(p, -1.0) + horz(p, 0.0, 5) * scan(p, 0.0) + horz(p, 1.0, 3) * scan(p, 1.0);
+  float k = scanlines(f);
+  if (k < 1.0) {  // lines too fine to draw: their average
+    vec2 q = vec2(p.x, p.y - 0.5);
+    c = mix(mix(horz(q, 0.0, 5), horz(q, 1.0, 5), fract(q.y)) * 0.753, c, k);
+  }
   return sqrt(max(c * mask(pw) * BRIGHT, 0.0));
 }

@@ -8,11 +8,11 @@ const float SIGMA_H = 0.40;                       // beam width in pixels
 const float MASK_DARK = 0.3, HALATION = 0.02;
 vec3 toLin(vec3 c) { return pow(max(c, 0.0), vec3(GAMMA_IN)); }
 vec3 lineColor(float y, float x) {
-  float fx = x - 0.5, i0 = floor(fx); int iy = int(y);
+  float fx = x - 0.5, i0 = floor(fx);
   vec3 sum = vec3(0.0); float ws = 0.0;
   for (int k = -1; k <= 2; k++) {
     float d = fx - (i0 + float(k)), w = exp(-0.5 * d * d / (SIGMA_H * SIGMA_H));
-    sum += toLin(fetch(ivec2(int(i0) + k, iy))) * w; ws += w;
+    sum += toLin(fetchLine(int(i0) + k, y)) * w; ws += w;
   }
   return sum / ws;
 }
@@ -23,9 +23,11 @@ float spot(float d, vec3 c) {
   return exp(-0.5 * d * d / (sigma * sigma)) / (sigma * 2.5066);
 }
 vec3 shade(vec2 f, vec2 pw) {
-  vec2 p = f * src; float y = p.y - 0.5, iy = floor(y), dy = y - iy;
+  vec2 p = f * src; float y = f.y * consoleLines() - 0.5, iy = floor(y), dy = y - iy;
   vec3 a = lineColor(iy - 1.0, p.x), b = lineColor(iy, p.x), c = lineColor(iy + 1.0, p.x), d = lineColor(iy + 2.0, p.x);
   vec3 beams = a * spot(dy + 1.0, a) + b * spot(dy, b) + c * spot(1.0 - dy, c) + d * spot(2.0 - dy, d);
+  float k = scanlines(f);
+  if (k < 1.0) beams = mix(mix(b, c, dy), beams, k);  // lines too fine to draw: their average (beams have area 1)
   vec3 halo = vec3(0.0);
   for (int k = 0; k < 8; k++) {
     float ang = float(k) * 0.785398;
