@@ -28,49 +28,60 @@ line with an optional description, for example `SXIOPO Infinite lives`.
 
 ### Updating
 
-Replace `/switch/sw2nes/sw2nes.nro` with the one from the newest release. Settings,
-saves, save states and play time are kept in `/switch/sw2nes/` and are not touched
-by an update. (Close SW2NES on the console before uploading over FTP; a running
-app's file cannot be replaced.)
+SW2NES checks for a new version each time you open it, as long as your Switch 2 is
+connected to the internet. When one is available, you can download and install it
+right there in the app, and it restarts on the new version.
+
+You can also check yourself at any time: go to **Settings → App → Check for updates**.
+In the same place you can choose **Stable** (tested releases) or **Preview** (new
+features earlier), and turn the check at launch on or off.
+
+Your settings, saves, save states and play time are never touched by an update.
+
+If your copy is older and can't update itself, download `sw2nes.nro` from the
+[latest release](https://github.com/Rodpad/SW2NES/releases/latest) and copy it over
+`/switch/sw2nes/sw2nes.nro` on your SD card (close SW2NES first if you copy it over FTP).
 
 ## Features
 
-- **Box art browsing, scraped on the console:** browse your games as a grid of box covers or as a
-  list, with a details panel showing the box in 3D (front, back and sides; drag to turn it), the
-  title, publisher, year, genre, region and description. Box art and details are downloaded on
-  the console from [ScreenScraper](https://www.screenscraper.fr), with no account needed and no PC
-  required (Settings > App > Download missing box art and descriptions; the app offers it the first
-  time games have none). Four views (List, List & details, Grid, Grid & details) on the right stick
-  press; with details downloaded, the list shows each game's proper title
+- **Browse your collection** as a list or a grid, with favourites, recent games, search and
+  sorting. Download cover art and game details from [ScreenScraper](https://www.screenscraper.fr)
+  directly on your Switch 2. In the details view, turn the 3D box with the right stick or by touch.
+  Press the right stick to change views.
 - Nestopia UE or QuickNES core, switchable in Settings
-- Low input latency: one frame in flight, run-ahead (1–2 frames), frame delay at 60 Hz
-- 120 Hz / VRR on the Switch 2 screen, where the game is shown at the NES's own
-  60.1 Hz rate (the display mode is read from the system; 60 Hz elsewhere)
-- Rewind (hold ZL) and fast-forward (hold or toggle ZR)
-- GPU shaders: CRT-Royale (lite), CRT-Geom, CRT-Lottes, CRT-Easymode, CRT-Aperture,
+- **Responsive controls:** reduce input delay with run-ahead and frame delay settings.
+- **120 Hz and VRR:** use supported modes on the Switch 2 screen or a compatible
+  TV or monitor when docked. With VRR and Motion off, games can run at the NES's
+  approximately 60.1 Hz rate.
+- **Rewind and fast-forward:** hold ZL to rewind, and hold ZR to speed the game up (or set it to
+  toggle). Pick the game speed in Settings, from 1.5x to 4x. You can also move
+  fast-forward to another button in the button mapping screen.
+- **Picture filters:** choose CRT-Royale (lite), CRT-Geom, CRT-Lottes, CRT-Easymode, CRT-Aperture,
   zfast CRT, LCD grid, Scale2x, sharp bilinear, bilinear
-- NTSC signal simulation (composite, composite with dot crawl, S-Video)
-- Curvature (Very light to Strong), rounded corners with soft edges, vignette and brightness boost
-- Motion at fixed 120 Hz: Framegen, LCD or OLED beam simulation, and docked black frame insertion.
-  With Motion off, the 120 Hz / VRR setting uses the original single presentation per game frame.
-  With BFI at 8:7 or 4:3, zfast CRT is applied before correcting the picture's aspect ratio.
-  BFI uses a near-black refresh with zfast CRT or CRT-Royale at these ratios to avoid flicker.
-- Aspect ratio (1:1, 8:7, 4:3, Stretch), integer or fit scaling, overscan
+- **Classic video look:** simulate composite or S-Video, with optional dot crawl.
+- **Picture adjustments:** add screen curvature, rounded corners or a vignette, and adjust brightness.
+- **Motion at 120 Hz:** use Framegen for smoother movement, CRT beam simulation for a
+  classic display effect, or BFI for sharper motion when docked. With zfast CRT or CRT-Royale
+  at 8:7 or 4:3, BFI uses a near-black refresh to reduce flicker.
+  Motion uses fixed 120 Hz on the Switch 2 screen or a compatible docked display.
+- **Picture size:** choose 1:1, 8:7, 4:3 or stretch, adjust scaling and crop overscan.
 - Colour palettes, volume and audio filter
-- 4 save-state slots per game, battery saves, and a Quick-resume save made when you quit (which can load by itself next time)
-- Two players, with separate button mapping and turbo for each
+- **TV borders:** frame the game in one of 10 TV overlays by Duimon, from a classic grille
+  to a RetroArch-style set, with night versions for a darker room. Each border sets up the matching
+  picture effects and fits the game into the screen for you. Choose one in Picture settings, for
+  all games or just one.
+- **Save your progress:** use four save-state slots per game, in-game saves and optional Quick-resume when you return.
+- **Two-player controls:** customise buttons and turbo for each player.
 - Game list with All / Favourites / Recent tabs, search, sorting (name, last played, date added),
   Last Played dates and time played; games are found in subfolders of the ROM folder too
-- Themes: Dark, Light, Black, Blue, Purple, Red, Green, Orange, Retro and Retro Colour
-- Updates from inside the app: Settings -> App -> Check for updates downloads the newest version from GitHub,
-  installs it and restarts. Updates: Stable (tested versions) or Preview (new features first)
+- **Themes:** choose Dark, Light, Black, Blue, Purple, Red, Green, Orange, Retro or Retro Colour.
 - Touch on every screen (tap, hold to highlight, drag to scroll), with an on-screen Menu button
   during play; UI size Normal (larger, easier to tap) or Compact
 - Button remapping screen per player (all games, or one game), including turbo and stick directions
 - Single Joy-Cons held sideways work as a controller, with position-based button hints
 - Game Genie codes (on-screen editor, or a `.gg` text file next to the ROM)
-- Zipped ROMs (`.zip` with a `.nes` inside)
-- Per-game or global settings; advanced options can be hidden
+- **ZIP support:** play a `.nes` game inside a `.zip` file.
+- **Make settings your own:** use global settings or customise individual games, with advanced options when needed.
 
 ## Controls
 
@@ -153,6 +164,7 @@ SW2NES is free software under the GNU General Public License v3 or later (see
 - curl (curl licence), Mbed TLS (Apache 2.0), stb_image (MIT / public domain) and the
   Mozilla CA certificates (MPL 2.0), for downloading box art and game details
 
+- TV borders by Duimon, included unmodified under CC BY-NC-ND 4.0 (see `licenses/Duimon-TV-overlays.txt`)
 - Date formats from the Unicode CLDR (Unicode licence)
 
 Their licence texts are in `licenses/`.
