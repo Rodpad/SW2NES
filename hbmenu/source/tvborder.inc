@@ -17,8 +17,7 @@ static void tvBorderWorker(void*) {
     if (waiting) { svcSleepThread(10000000); continue; }
     const int wanted = tvBorderWanted.load();
     int selected = wanted > 0 && wanted < TV_BORDER_COUNT && !tvBorderUploaded[wanted].load() ? wanted : 0;
-    // Load only the border asked for: each one is an 8 MB texture, and keeping all
-    // of them loaded ran the GPU short of memory for the picture.
+    if (!selected) for (int id : TV_BORDER_ORDER) if (id && !tvBorderUploaded[id].load()) { selected = id; break; }
     if (!selected) { svcSleepThread(10000000); continue; }
     char path[64]; snprintf(path, sizeof path, "romfs:/tv-borders/%02d.png", selected);
     int w = 0, h = 0, components = 0;
@@ -73,11 +72,6 @@ static void pollTvBorder() {
     gfx::imageUpload(image, pixels.data());
     tvBorderImages[ready] = image;
     tvBorderUploaded[ready].store(true);
-    // Keep at most the active border and the one just loaded.
-    for (int id = 1; id < TV_BORDER_COUNT; id++)
-      if (id != ready && id != tvBorder && tvBorderImages[id]) {
-        gfx::imageDestroy(tvBorderImages[id]); tvBorderImages[id] = nullptr; tvBorderUploaded[id].store(false);
-      }
   }
   if (selected > 0 && selected < TV_BORDER_COUNT && tvBorderImages[selected] && pendingTvBorder >= 0) {
     pendingTvBorder = -1;
