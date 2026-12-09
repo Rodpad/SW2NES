@@ -225,7 +225,9 @@ static void restoreNoBorderEffects() {
 static void applyTvBorderEffects() {
   const int value = tvBorder;
   if (!value) return;
-  if ((value >= 11 && value <= 16) || tvBorderUnderPicture(value)) {
+  if (tvBorderUnderPicture(value)) {
+    curvature = 0; cornerRadius = 1; cornerSoftness = 2; vignette = 1; vignetteSize = 0;  // flat, Small corners, Medium softness
+  } else if (value >= 11 && value <= 16) {
     curvature = 0; cornerRadius = 0; vignette = 1; vignetteSize = 0;
   } else if ((value >= 1 && value <= 3) || (value >= 17 && value <= 19) || value == 23 || value == 25) {
     curvature = 2; cornerRadius = 1; cornerSoftness = 2; vignette = 1; vignetteSize = 0;
@@ -971,9 +973,9 @@ static void fitPicture() {
       {731, 190, 2376, 1780},  // Carbon Fibre: the curved opening at its widest and tallest (its corners cover the picture's)
       // Shelf TVs: a 4:3 rectangle centred on each TV's screen hole, widened by the
       // 3-pixel margin below. Grey, white, charcoal, grilles: the painted screen inside
-      // the hole's dark recess. Black and plain have no recess: inset 60 px from the hole.
-      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {1050, 260, 1739, 1306},
-      {1021, 283, 1798, 1350}, {1001, 256, 1838, 1380}, {993, 266, 1854, 1392}
+      // the hole's dark recess. Black and plain have no recess: inset 20 px from the hole.
+      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {997, 220, 1845, 1385},
+      {968, 243, 1905, 1430}, {1001, 256, 1838, 1380}, {993, 266, 1854, 1392}
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
