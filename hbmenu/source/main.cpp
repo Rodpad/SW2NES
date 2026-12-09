@@ -974,8 +974,8 @@ static void fitPicture() {
       // Shelf TVs: a 4:3 rectangle centred on each TV's screen hole, widened by the
       // 3-pixel margin below. Grey, white, charcoal, grilles: the painted screen inside
       // the hole's dark recess. Black and plain have no recess: inset 20 px from the hole.
-      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {997, 220, 1845, 1385},
-      {968, 243, 1905, 1430}, {1001, 248, 1838, 1380},  // charcoal: centred in its black hole (228-1648) {993, 266, 1854, 1392}
+      {997, 231, 1846, 1386}, {997, 231, 1846, 1386}, {997, 220, 1845, 1385},  // grey, white: 6 above centre
+      {968, 243, 1905, 1430}, {1001, 242, 1838, 1380},  // charcoal: 6 above centre in its black hole (228-1648) {993, 266, 1854, 1392}
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
