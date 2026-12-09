@@ -8,7 +8,6 @@ https://github.com/soqueroeu/Soqueroeu-TV-Backgrounds_V2.0
 
 26: img/_Generic/G01_Gray.png     27: img/_Generic/G01_White.png
 28: img/_Generic/G02.png
-29: img/_Generic/G03A.png
 30: img/_Generic/G03B.png         31: img/_Generic/G04.png
 
 The pack's agreement states that it is free, that its content may be
