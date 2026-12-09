@@ -1,4 +1,4 @@
-TV borders "Shelf TV" (romfs/tv-borders/26.png to 31.png)
+TV borders "Shelf TV" (romfs/tv-borders/26.png to 28.png, 30.png, 31.png)
 
 Unmodified copies of the generic TV backgrounds from Soqueroeu TV Backgrounds
 v2.0 by Soqueroeu, made for the HSM Mega Bezel Reflection Shader by
@@ -7,7 +7,8 @@ https://github.com/soqueroeu/Soqueroeu-TV-Backgrounds_V2.0
 (commit 52bc4588d88c7bd319f922659d3ba74ed81ce959)
 
 26: img/_Generic/G01_Gray.png     27: img/_Generic/G01_White.png
-28: img/_Generic/G02.png          29: img/_Generic/G03A.png
+28: img/_Generic/G02.png
+29: img/_Generic/G03A.png
 30: img/_Generic/G03B.png         31: img/_Generic/G04.png
 
 The pack's agreement states that it is free, that its content may be

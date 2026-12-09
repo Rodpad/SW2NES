@@ -121,12 +121,12 @@ static void applyTheme(int i) {
 static Color col(uint32_t c, float a = 1) { return gfx::rgb(c, a); }
 
 static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", "", "Carbon Fibre",
-  "Shelf TV (grey, speakers)", "Shelf TV (white, speakers)", "Shelf TV (black)", "Shelf TV (plain)", "Shelf TV (charcoal)", "Shelf TV (grilles)"};
+  "Shelf TV (grey, speakers)", "Shelf TV (white, speakers)", "Shelf TV (black)", "", "Shelf TV (charcoal)", "Shelf TV (grilles)"};
 static const int TV_BORDER_COUNT = 32;  // (id 25: the Mega Bezel carbon-fibre frame, GPL-3.0; 26-31: Soqueroeu generic TVs)
 // Soqueroeu TVs have a painted, opaque screen: the picture is drawn over the border.
 static bool tvBorderUnderPicture(int id) { return id >= 26 && id <= 31; }
 // Display order groups variants; the IDs remain stable in saved settings.
-static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25, 26, 27, 28, 29, 30, 31};
+static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25, 26, 27, 28, 30, 31};  // (29, Shelf TV plain, removed)
 static vector<string> tvBorderChoices() { vector<string> names; for (int id : TV_BORDER_ORDER) names.push_back(TV_BORDERS[id]); return names; }
 static int tvBorderChoice(int id) { auto i = std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), id); return i == TV_BORDER_ORDER.end() ? 0 : (int)(i - TV_BORDER_ORDER.begin()); }
 static int tvBorder = 0;
