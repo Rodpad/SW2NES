@@ -80,7 +80,9 @@ static void pollTvBorder() {
     if (mode != "cycle" && mode != "menu" && mode != "settings") saveSettings();
   }
 }
-static void drawTvBorder() {
+// Called before the picture (underPicture) and after it; each border draws in one of the two.
+static void drawTvBorder(bool underPicture) {
+  if (tvBorderUnderPicture(tvBorder) != underPicture) return;
   if (tvBorderVisible && tvBorder > 0 && tvBorder < TV_BORDER_COUNT && tvBorderImages[tvBorder])
     gfx::imageDraw(tvBorderImages[tvBorder], 0, 0, gfx::SCREEN_W / UI_SCALE, gfx::SCREEN_H / UI_SCALE);
 }

@@ -120,10 +120,13 @@ static void applyTheme(int i) {
 }
 static Color col(uint32_t c, float a = 1) { return gfx::rgb(c, a); }
 
-static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", "", "Carbon Fibre"};
-static const int TV_BORDER_COUNT = 26;  // (id 25: the Mega Bezel carbon-fibre frame, GPL-3.0)
+static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", "", "Carbon Fibre",
+  "Shelf TV (grey, speakers)", "Shelf TV (white, speakers)", "Shelf TV (black)", "Shelf TV (plain)", "Shelf TV (charcoal)", "Shelf TV (grilles)"};
+static const int TV_BORDER_COUNT = 32;  // (id 25: the Mega Bezel carbon-fibre frame, GPL-3.0; 26-31: Soqueroeu generic TVs)
+// Soqueroeu TVs have a painted, opaque screen: the picture is drawn over the border.
+static bool tvBorderUnderPicture(int id) { return id >= 26 && id <= 31; }
 // Display order groups variants; the IDs remain stable in saved settings.
-static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25};
+static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25, 26, 27, 28, 29, 30, 31};
 static vector<string> tvBorderChoices() { vector<string> names; for (int id : TV_BORDER_ORDER) names.push_back(TV_BORDERS[id]); return names; }
 static int tvBorderChoice(int id) { auto i = std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), id); return i == TV_BORDER_ORDER.end() ? 0 : (int)(i - TV_BORDER_ORDER.begin()); }
 static int tvBorder = 0;
@@ -222,7 +225,7 @@ static void restoreNoBorderEffects() {
 static void applyTvBorderEffects() {
   const int value = tvBorder;
   if (!value) return;
-  if (value >= 11 && value <= 16) {
+  if ((value >= 11 && value <= 16) || tvBorderUnderPicture(value)) {
     curvature = 0; cornerRadius = 0; vignette = 1; vignetteSize = 0;
   } else if ((value >= 1 && value <= 3) || (value >= 17 && value <= 19) || value == 23 || value == 25) {
     curvature = 2; cornerRadius = 1; cornerSoftness = 2; vignette = 1; vignetteSize = 0;
@@ -965,7 +968,11 @@ static void fitPicture() {
       {794, 230, 2266, 1700}, {794, 230, 2266, 1700}, {794, 230, 2266, 1700},
       {938, 317, 1965, 1474}, {768, 360, 1918, 1439}, {1138, 495, 1565, 1174},
       {711, 167, 2434, 1826}, {794, 230, 2266, 1700},
-      {731, 190, 2376, 1780}  // Carbon Fibre: the curved opening at its widest and tallest (its corners cover the picture's)
+      {731, 190, 2376, 1780},  // Carbon Fibre: the curved opening at its widest and tallest (its corners cover the picture's)
+      // Shelf TVs: the largest centred 4:3 rectangle in each painted screen, widened by
+      // the 3-pixel margin below so the picture covers the screen to its edge.
+      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {971, 200, 1898, 1425},
+      {947, 228, 1946, 1461}, {1001, 256, 1838, 1380}, {993, 266, 1854, 1392}
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
@@ -2056,11 +2063,12 @@ static void drawGame(bool dim, bool filterBeforeAspect) {
     gfx::beginFrame(gfx::Color{0, 0, 0, 1});
   }
   if (running) {
+    drawTvBorder(true);
     if (!filterBeforeAspect || !drawBfiAspectPicture()) {
       gfx::pictureDraw(picture, picX, picY, picW, picH, picCX, picCY, picCW, picCH);
     }
   }
-  if (running) drawTvBorder();
+  if (running) drawTvBorder(false);
   drawStatsBar();
   if (hintUntil && !dim) {
     const char* hint = singleJoyConConnected ? "SL + SR + stick press: Menu" : "L + R + stick press: Menu";
