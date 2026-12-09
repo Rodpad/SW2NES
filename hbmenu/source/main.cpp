@@ -120,10 +120,9 @@ static void applyTheme(int i) {
 }
 static Color col(uint32_t c, float a = 1) { return gfx::rgb(c, a); }
 
-static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", "", "CRT Classic", "CRT Flat", "CRT Generic"};
-static const int TV_BORDER_COUNT = 28;  // (ids 25-27: Emulga's Recalbox overlays, GPL-3.0)
+static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", ""};
 // Display order groups variants; the IDs remain stable in saved settings.
-static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25, 26, 27};
+static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23};
 static vector<string> tvBorderChoices() { vector<string> names; for (int id : TV_BORDER_ORDER) names.push_back(TV_BORDERS[id]); return names; }
 static int tvBorderChoice(int id) { auto i = std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), id); return i == TV_BORDER_ORDER.end() ? 0 : (int)(i - TV_BORDER_ORDER.begin()); }
 static int tvBorder = 0;
@@ -230,10 +229,6 @@ static void applyTvBorderEffects() {
     curvature = 2; cornerRadius = 5; cornerSoftness = 1; vignette = 1; vignetteSize = 0;
   } else if (value == 4 || value == 20) {
     curvature = 1; cornerRadius = 5; cornerSoftness = 1; vignette = 1; vignetteSize = 0;
-  } else if (value == 25) {  // CRT Classic: a curved tube; its rounded edge covers the corners
-    curvature = 2; cornerRadius = 0; vignette = 1; vignetteSize = 0;
-  } else if (value == 26 || value == 27) {  // CRT Flat, CRT Generic
-    curvature = 0; cornerRadius = 0; vignette = 1; vignetteSize = 0;
   } else if (value == 5 || value == 6 || value == 21 || value == 22) {
     curvature = 2; cornerRadius = 2; cornerSoftness = 3; vignette = 2; vignetteSize = 2;
   }
@@ -968,9 +963,7 @@ static void fitPicture() {
       {590, 73, 2660, 1995}, {590, 73, 2660, 1995}, {590, 73, 2660, 1995},
       {794, 230, 2266, 1700}, {794, 230, 2266, 1700}, {794, 230, 2266, 1700},
       {938, 317, 1965, 1474}, {768, 360, 1918, 1439}, {1138, 495, 1565, 1174},
-      {711, 167, 2434, 1826}, {794, 230, 2266, 1700},
-      // Emulga's 1920x1080 overlays, doubled to these 3840x2160 units: a 4:3 rectangle across the opening's straight edges
-      {526, 36, 2790, 2092}, {574, 72, 2694, 2020}, {500, 16, 2838, 2128}
+      {711, 167, 2434, 1826}, {794, 230, 2266, 1700}
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
