@@ -1,0 +1,11 @@
+TV border "Carbon Fibre" (romfs/tv-borders/25.png)
+
+An unmodified copy of Baked_Frame_Carbonfiber_Background.png from the
+HSM Mega Bezel Reflection Shader by HyperspaceMadness, as included in
+libretro's slang-shaders:
+https://github.com/libretro/slang-shaders/tree/master/bezel/Mega_Bezel
+(shaders/textures/, commit d0741874ad0912a0d653e0381eb60e9c0799d630)
+
+The Mega Bezel README states: "The base Mega_Bezel package and included
+components licensing are GPLv3". The full GNU General Public License,
+version 3, is in the GPL-3.0 file alongside this one.

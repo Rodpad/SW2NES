@@ -1,7 +1,7 @@
 // Preload all available TV textures while the browser or game is running.
 // Decoding stays on the worker; a single decoded image waits for GPU upload.
-static gfx::Image* tvBorderImages[25] = {};
-static std::atomic<bool> tvBorderUploaded[25]{};
+static gfx::Image* tvBorderImages[TV_BORDER_COUNT] = {};
+static std::atomic<bool> tvBorderUploaded[TV_BORDER_COUNT]{};
 static Thread tvBorderThread;
 static bool tvBorderThreadMade = false;
 static std::atomic<bool> tvBorderStop{false};
@@ -16,7 +16,7 @@ static void tvBorderWorker(void*) {
     { std::lock_guard<std::mutex> lock(tvBorderMutex); waiting = tvBorderReady != 0; }
     if (waiting) { svcSleepThread(10000000); continue; }
     const int wanted = tvBorderWanted.load();
-    int selected = wanted > 0 && wanted < 25 && !tvBorderUploaded[wanted].load() ? wanted : 0;
+    int selected = wanted > 0 && wanted < TV_BORDER_COUNT && !tvBorderUploaded[wanted].load() ? wanted : 0;
     if (!selected) for (int id : TV_BORDER_ORDER) if (id && !tvBorderUploaded[id].load()) { selected = id; break; }
     if (!selected) { svcSleepThread(10000000); continue; }
     char path[64]; snprintf(path, sizeof path, "romfs:/tv-borders/%02d.png", selected);
@@ -73,7 +73,7 @@ static void pollTvBorder() {
     tvBorderImages[ready] = image;
     tvBorderUploaded[ready].store(true);
   }
-  if (selected > 0 && selected < 25 && tvBorderImages[selected] && pendingTvBorder >= 0) {
+  if (selected > 0 && selected < TV_BORDER_COUNT && tvBorderImages[selected] && pendingTvBorder >= 0) {
     pendingTvBorder = -1;
     activateTvBorder(selected);
     borderPictureChanged();
@@ -81,7 +81,7 @@ static void pollTvBorder() {
   }
 }
 static void drawTvBorder() {
-  if (tvBorderVisible && tvBorder > 0 && tvBorder < 25 && tvBorderImages[tvBorder])
+  if (tvBorderVisible && tvBorder > 0 && tvBorder < TV_BORDER_COUNT && tvBorderImages[tvBorder])
     gfx::imageDraw(tvBorderImages[tvBorder], 0, 0, gfx::SCREEN_W / UI_SCALE, gfx::SCREEN_H / UI_SCALE);
 }
 static void stopTvBorderWorker() {

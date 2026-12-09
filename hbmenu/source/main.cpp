@@ -120,9 +120,10 @@ static void applyTheme(int i) {
 }
 static Color col(uint32_t c, float a = 1) { return gfx::rgb(c, a); }
 
-static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", ""};
+static const vector<string> TV_BORDERS = {"Off", "", "", "Silver Grille", "", "", "", "RetroArch Digital", "", "", "", "Charcoal Grille (flat)", "Charcoal Panels (flat)", "Silver Grille (flat)", "Charcoal Grille (flat night)", "Charcoal Panels (flat night)", "Silver Grille (flat night)", "", "", "Silver Grille (night)", "", "", "", "RetroArch Digital (night)", "", "Carbon Fibre"};
+static const int TV_BORDER_COUNT = 26;  // (id 25: the Mega Bezel carbon-fibre frame, GPL-3.0)
 // Display order groups variants; the IDs remain stable in saved settings.
-static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23};
+static const vector<int> TV_BORDER_ORDER = {0, 11, 14, 12, 15, 3, 13, 19, 16, 7, 23, 25};
 static vector<string> tvBorderChoices() { vector<string> names; for (int id : TV_BORDER_ORDER) names.push_back(TV_BORDERS[id]); return names; }
 static int tvBorderChoice(int id) { auto i = std::find(TV_BORDER_ORDER.begin(), TV_BORDER_ORDER.end(), id); return i == TV_BORDER_ORDER.end() ? 0 : (int)(i - TV_BORDER_ORDER.begin()); }
 static int tvBorder = 0;
@@ -223,7 +224,7 @@ static void applyTvBorderEffects() {
   if (!value) return;
   if (value >= 11 && value <= 16) {
     curvature = 0; cornerRadius = 0; vignette = 1; vignetteSize = 0;
-  } else if ((value >= 1 && value <= 3) || (value >= 17 && value <= 19) || value == 23) {
+  } else if ((value >= 1 && value <= 3) || (value >= 17 && value <= 19) || value == 23 || value == 25) {
     curvature = 2; cornerRadius = 1; cornerSoftness = 2; vignette = 1; vignetteSize = 0;
   } else if ((value >= 7 && value <= 10) || value == 24) {
     curvature = 2; cornerRadius = 5; cornerSoftness = 1; vignette = 1; vignetteSize = 0;
@@ -963,7 +964,8 @@ static void fitPicture() {
       {590, 73, 2660, 1995}, {590, 73, 2660, 1995}, {590, 73, 2660, 1995},
       {794, 230, 2266, 1700}, {794, 230, 2266, 1700}, {794, 230, 2266, 1700},
       {938, 317, 1965, 1474}, {768, 360, 1918, 1439}, {1138, 495, 1565, 1174},
-      {711, 167, 2434, 1826}, {794, 230, 2266, 1700}
+      {711, 167, 2434, 1826}, {794, 230, 2266, 1700},
+      {731, 190, 2376, 1780}  // Carbon Fibre: the curved opening at its widest and tallest (its corners cover the picture's)
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
