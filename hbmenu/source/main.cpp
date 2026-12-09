@@ -969,10 +969,11 @@ static void fitPicture() {
       {938, 317, 1965, 1474}, {768, 360, 1918, 1439}, {1138, 495, 1565, 1174},
       {711, 167, 2434, 1826}, {794, 230, 2266, 1700},
       {731, 190, 2376, 1780},  // Carbon Fibre: the curved opening at its widest and tallest (its corners cover the picture's)
-      // Shelf TVs: the largest centred 4:3 rectangle in each painted screen, widened by
-      // the 3-pixel margin below so the picture covers the screen to its edge.
-      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {971, 200, 1898, 1425},
-      {947, 228, 1946, 1461}, {1001, 256, 1838, 1380}, {993, 266, 1854, 1392}
+      // Shelf TVs: a 4:3 rectangle centred on each TV's screen hole, widened by the
+      // 3-pixel margin below. Grey, white, charcoal, grilles: the painted screen inside
+      // the hole's dark recess. Black and plain have no recess: inset 60 px from the hole.
+      {997, 237, 1846, 1386}, {997, 237, 1846, 1386}, {1050, 260, 1739, 1306},
+      {1021, 283, 1798, 1350}, {1001, 256, 1838, 1380}, {993, 266, 1854, 1392}
     };
     const Aperture& a = opening[tvBorder];
     const int left = (int)ceil((a.x + 3.0) * vw / 3840), top = (int)ceil((a.y + 3.0) * vh / 2160);
