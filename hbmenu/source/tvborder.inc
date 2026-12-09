@@ -83,8 +83,21 @@ static void pollTvBorder() {
 // Called before the picture (underPicture) and after it; each border draws in one of the two.
 static void drawTvBorder(bool underPicture) {
   if (tvBorderUnderPicture(tvBorder) != underPicture) return;
-  if (tvBorderVisible && tvBorder > 0 && tvBorder < TV_BORDER_COUNT && tvBorderImages[tvBorder])
+  if (tvBorderVisible && tvBorder > 0 && tvBorder < TV_BORDER_COUNT && tvBorderImages[tvBorder]) {
     gfx::imageDraw(tvBorderImages[tvBorder], 0, 0, gfx::SCREEN_W / UI_SCALE, gfx::SCREEN_H / UI_SCALE);
+    if (underPicture) {
+      // Shelf TVs: cover each painted screen hole with pure black (drawn over the
+      // unmodified image), measured in its 3840x2160 coordinates, with its corner radius.
+      struct Hole { float x, y, w, h, radius; };
+      static const Hole holes[] = {
+        {976, 212, 1888, 1425, 24}, {976, 212, 1888, 1425, 24}, {933, 204, 1974, 1419, 24},
+        {946, 226, 1948, 1464, 30}, {976, 228, 1888, 1421, 24}, {976, 248, 1888, 1421, 24}
+      };
+      const Hole& h = holes[tvBorder - 26];
+      const float k = (float)gfx::UI_W / 3840;
+      gfx::rect(h.x * k, h.y * k, h.w * k, h.h * k, gfx::Color{0, 0, 0, 1}, h.radius * k);
+    }
+  }
 }
 static void stopTvBorderWorker() {
   if (tvBorderThreadMade) { tvBorderStop.store(true); threadWaitForExit(&tvBorderThread); threadClose(&tvBorderThread); tvBorderThreadMade = false; }
