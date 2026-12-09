@@ -90,11 +90,24 @@ static void drawTvBorder(bool underPicture) {
       // unmodified image), measured in its 3840x2160 coordinates, with its corner radius.
       struct Hole { float x, y, w, h, radius; };
       static const Hole holes[] = {
-        {976, 212, 1888, 1425, 24}, {976, 212, 1888, 1425, 24}, {933, 204, 1974, 1419, 24},
+        {976, 212, 1888, 1425, 24}, {976, 212, 1888, 1425, 24}, {979, 204, 1882, 1419, 24},  // black: narrowed below
         {946, 226, 1948, 1464, 30}, {976, 228, 1888, 1421, 24}, {976, 248, 1888, 1421, 24}
       };
-      const Hole& h = holes[tvBorder - 26];
       const float k = (float)gfx::UI_W / 3840;
+      if (tvBorder == 28) {
+        // Shelf TV (black): its window is wider than 4:3. Narrow it by 46 px a side with
+        // copies of the TV's own frame from the same image: the case band left/right of
+        // the window is widened, and the groove, lip and window edge are moved inward.
+        auto part = [&](float sx, float sw, float dx, float dw) {
+          const float y0 = 100, y1 = 1720;
+          gfx::imageDrawPart(tvBorderImages[tvBorder], dx * k, y0 * k, dw * k, (y1 - y0) * k,
+                             sx / 3840, y0 / 2160, (sx + sw) / 3840, y1 / 2160);
+        };
+        const float d = 46;
+        part(864, 32, 864, 32 + d);  part(896, 64, 896 + d, 64);         // left
+        part(2944, 32, 2944 - d, 32 + d);  part(2880, 64, 2880 - d, 64);  // right
+      }
+      const Hole& h = holes[tvBorder - 26];
       gfx::rect(h.x * k, h.y * k, h.w * k, h.h * k, gfx::Color{0, 0, 0, 1}, h.radius * k);
     }
   }
